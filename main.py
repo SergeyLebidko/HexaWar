@@ -94,10 +94,11 @@ class Game:
         if fit is None:
             fit = map_config.size == 'S'
         width, height = map_config.width, map_config.height
-        self.camera.set_map(width, height, fit=fit)
+        # Масштаб выставляется до привязки карты: иначе fit_zoom посчитается
+        # от прежнего зума, а center подхватит старое значение.
         if not fit:
             self.camera.zoom = 1.0
-            self.camera.clamp()
+        self.camera.set_map(width, height, fit=fit)
         self.mapview.set_map(self.tilemap, self.camera)
         self.hud.set_stats(self.camera.zoom, self.tilemap.counts(), 0)
         if not initial:

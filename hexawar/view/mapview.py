@@ -11,9 +11,9 @@
 import pygame as pg
 
 from config import map_config
-from hexgrid import pixel_to_offset
-from renderer import Layer
-from sprites import cache
+from hexawar.core.hexgrid import pixel_to_offset
+from hexawar.view.renderer import Layer
+from hexawar.view.sprites import cache
 
 
 class MapView(Layer):

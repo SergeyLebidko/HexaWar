@@ -10,7 +10,7 @@
 """
 import pygame as pg
 
-from settings import W, H
+from hexawar.settings import W, H
 
 
 def merge_rects(rects):

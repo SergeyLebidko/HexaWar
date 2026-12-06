@@ -13,7 +13,7 @@
 """
 import pygame as pg
 
-from settings import H, W
+from hexawar.settings import H, W
 
 # Пределы зума. Ниже 0.45 гексы становятся неразличимы, выше 2.2 спрайт
 # занимает четверть экрана и сетка теряет смысл.

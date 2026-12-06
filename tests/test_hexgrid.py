@@ -10,9 +10,11 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
-import hexgrid  # noqa: E402
+from hexawar.core import hexgrid  # noqa: E402
 
 
 class OffsetAxialTest(unittest.TestCase):

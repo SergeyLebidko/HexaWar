@@ -15,7 +15,9 @@ import sys
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+# Корень нужен для пакета hexawar и config.py, который лежит рядом с запуском.
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import pygame as pg  # noqa: E402
 
@@ -31,9 +33,9 @@ def check(name, condition, details=''):
 
 
 def make_game():
-    from settings import H, W
+    from hexawar.settings import H, W
     sc = pg.display.set_mode((W, H))
-    from main import Game
+    from hexawar.main import Game
     game = Game(sc)
     game.renderer.draw()
     return game
@@ -95,7 +97,7 @@ def main():
         pg.MOUSEBUTTONUP, pos=(int(p2[0]), int(p2[1])), button=1))
     check('рисование мышью красит начало', game.tilemap.tile(2, 2).owner == 1)
     check('рисование мышью красит конец', game.tilemap.tile(6, 4).owner == 1)
-    from hexgrid import line
+    from hexawar.core.hexgrid import line
     check('линия кисти не рвётся',
           all(game.tilemap.tile(c, r).owner == 1 for c, r in line((2, 2), (6, 4))))
 
@@ -131,7 +133,7 @@ def main():
     click(game, (40 + 36 + 6 + 36 + 6, 33))  # L
     check('кнопка L меняет размер', game.tilemap.cols == 34)
 
-    from theme import theme
+    from hexawar.theme import theme
     theme_before = theme.name
     click(game, game.hud.buttons[3].rect.center)
     check('кнопка темы переключает тему', theme.name != theme_before,

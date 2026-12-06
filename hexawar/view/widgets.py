@@ -7,8 +7,8 @@
 """
 import pygame as pg
 
-from fonts import fonts
-from theme import theme
+from hexawar.fonts import fonts
+from hexawar.theme import theme
 
 
 def draw_panel(surface, rect, radius=16, shadow=6):

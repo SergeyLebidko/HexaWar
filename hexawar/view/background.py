@@ -8,9 +8,9 @@ import random
 
 import pygame as pg
 
-from renderer import Layer
-from settings import BACKGROUND_STEP
-from theme import theme
+from hexawar.view.renderer import Layer
+from hexawar.settings import BACKGROUND_STEP
+from hexawar.theme import theme
 
 # Шум фона берёт случайность из отдельного генератора, чтобы не сбивать
 # общий поток случайных чисел игры при переключении темы.

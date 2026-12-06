@@ -7,11 +7,11 @@
 import pygame as pg
 
 from config import map_config, volume
-from fonts import fonts
-from renderer import Layer
-from settings import W
-from theme import theme, PLAYER_NAMES
-from widgets import Button
+from hexawar.fonts import fonts
+from hexawar.view.renderer import Layer
+from hexawar.settings import W
+from hexawar.theme import theme, PLAYER_NAMES
+from hexawar.view.widgets import Button
 
 PANEL_MARGIN = 16
 BUTTON_HEIGHT = 34

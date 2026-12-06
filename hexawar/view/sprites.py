@@ -16,10 +16,11 @@ import pygame as pg
 from pygame import gfxdraw
 
 from config import volume, map_config
-from settings import (BORDER_WIDTH, VOLUME_DARK, VOLUME_LIGHT,
+from hexawar.settings import (BORDER_WIDTH, VOLUME_DARK, VOLUME_LIGHT,
                       BEVEL_WIDTH, BEVEL_STRENGTH)
-from theme import theme
-from utils import hexagon_points, tint
+from hexawar.theme import theme
+from hexawar.core.hexshape import hexagon_points
+from hexawar.core.color import tint
 
 # Направление на источник света для фаски. Свет падает сверху-слева, как и
 # тень под гексами, поэтому объём и тень не спорят друг с другом.

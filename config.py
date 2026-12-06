@@ -1,17 +1,14 @@
-"""Размеры карт и сохранение выбранных настроек.
+"""Конфигурация игры: размеры карт и сохранение настроек.
 
-Радиус гекса и число столбцов/строк — не константы, размазанные по модулям,
-а свойства объекта `map_config`. Модули читают их в момент вызова, поэтому
-размер карты можно менять на лету: спрайты и поле пересобираются, а не
-остаются от предыдущей карты.
-
-Карта хранится в offset-координатах (col, row) с раскладкой odd-r: нечётные
-ряды сдвинуты вправо на полгекса. Геометрия перевода в пиксели — в hexgrid.py.
+Файл лежит в корне репозитория рядом с запуском: это данные игрока, а не
+часть пакета. Модули пакета читают его как `from config import ...`, потому
+что корень добавлен в sys.path в hexawar/__init__.py.
 """
 import json
 import os
 from math import sqrt
 
+# Корень репозитория: на уровень выше пакета hexawar.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PREFS_PATH = os.path.join(BASE_DIR, 'preferences.json')
 
@@ -107,9 +104,7 @@ class MapConfig:
 
     def tile_at(self, x, y):
         """Гекс под точкой в координатах карты или None за пределами карты."""
-        # Обратный перевод без учёта сдвига на радиус, затем проверка границ
-        # в offset-координатах: так отсекается и пустое место за краем.
-        from hexgrid import pixel_to_offset
+        from hexawar.core.hexgrid import pixel_to_offset
         col, row = pixel_to_offset(x - self.radius, y - self.radius, self.radius)
         if 0 <= col < self.cols and 0 <= row < self.rows:
             return col, row

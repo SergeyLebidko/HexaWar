@@ -2,12 +2,18 @@
 
 Inter лежит в assets/fonts под SIL Open Font License 1.1. Если файлы
 недоступны, используется системный шрифт, чтобы игра не падала.
+
+assets/ остаётся в корне репозитория: это данные, а не код. Путь считается
+от пакета, то есть на уровень выше — так он не зависит от текущего каталога.
 """
 import os
 
 import pygame as pg
 
-FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'fonts')
+# Пакет лежит в <корень>/hexawar, значит assets — на уровень выше.
+FONT_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    'assets', 'fonts')
 
 _FILES = {
     'regular': 'Inter-Regular.ttf',

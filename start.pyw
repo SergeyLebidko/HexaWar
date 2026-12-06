@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Точка входа в игру.
 
+Единственный файл в корне, кроме конфигурации и сохранений. Здесь только
+проверка окружения и запуск: сама игра живёт в пакете hexawar.
+
 Проверка зависимостей выполняется до создания окна: без неё при запуске
 двойным кликом пользователь видит лишь чёрное окно, которое сразу закрывается
 (сообщение об ошибке уходит в несуществующий терминал).
@@ -10,6 +13,10 @@ import sys
 import traceback
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Пакет ищется рядом с этим файлом, а не в текущем каталоге: при запуске
+# двойным кликом рабочим каталогом может оказаться домашняя папка.
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 
 def check_requirements():
@@ -69,7 +76,7 @@ def main_entry():
         return 1
 
     try:
-        from main import run
+        from hexawar.main import run
     except Exception:
         report_error('Не удалось запустить игру.', traceback.format_exc())
         return 1

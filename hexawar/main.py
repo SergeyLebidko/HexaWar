@@ -7,18 +7,18 @@ pygame, поэтому здесь только связывание: камер�
 """
 import pygame as pg
 
-from background import Background
-from camera import Camera
+from hexawar.view.background import Background
+from hexawar.view.camera import Camera
 from config import (map_config, volume, load_preferences,
                     save_preferences)
-from hud import HUD_HEIGHT, Hud
-from mapview import MapView
-from renderer import Renderer
-from settings import FPS, H, W, WINDOW_TITLE
-from showcase import Showcase
-from sprites import cache
-from theme import THEMES, theme
-from tilemap import TileMap
+from hexawar.view.hud import HUD_HEIGHT, Hud
+from hexawar.view.mapview import MapView
+from hexawar.view.renderer import Renderer
+from hexawar.settings import FPS, H, W, WINDOW_TITLE
+from hexawar.view.showcase import Showcase
+from hexawar.view.sprites import cache
+from hexawar.theme import THEMES, theme
+from hexawar.core.tilemap import TileMap
 
 # С каким шагом двигается камера при удержании клавиш. Значение в пикселях
 # экрана: при любом зуме карта едет с одинаковой скоростью под рукой.
@@ -301,7 +301,7 @@ class Game:
 
     def _paint_line(self, start, end):
         """Закрашивает отрезок между двумя клетками."""
-        from hexgrid import line
+        from hexawar.core.hexgrid import line
         if start is None or end is None:
             return
         for col, row in line(start, end):

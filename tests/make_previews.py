@@ -11,21 +11,23 @@ import sys
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+# Корень нужен для пакета hexawar и config.py, который лежит рядом с запуском.
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import pygame as pg  # noqa: E402
 
-from background import Background  # noqa: E402
-from camera import Camera  # noqa: E402
+from hexawar.view.background import Background  # noqa: E402
+from hexawar.view.camera import Camera  # noqa: E402
 from config import map_config, volume  # noqa: E402
-from hud import HUD_HEIGHT, Hud  # noqa: E402
-from mapview import MapView  # noqa: E402
-from renderer import Renderer  # noqa: E402
-from settings import W, H  # noqa: E402
-from showcase import Showcase  # noqa: E402
-from sprites import cache  # noqa: E402
-from theme import THEMES, theme  # noqa: E402
-from tilemap import TileMap  # noqa: E402
+from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
+from hexawar.view.mapview import MapView  # noqa: E402
+from hexawar.view.renderer import Renderer  # noqa: E402
+from hexawar.settings import W, H  # noqa: E402
+from hexawar.view.showcase import Showcase  # noqa: E402
+from hexawar.view.sprites import cache  # noqa: E402
+from hexawar.theme import THEMES, theme  # noqa: E402
+from hexawar.core.tilemap import TileMap  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, 'screenshots')
 

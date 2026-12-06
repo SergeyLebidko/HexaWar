@@ -14,7 +14,9 @@ import sys
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+# Корень нужен для пакета hexawar и config.py, который лежит рядом с запуском.
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 import pygame as pg  # noqa: E402
 
@@ -34,9 +36,9 @@ def main():
     pg.display.set_mode((10, 10))
 
     from config import map_config
-    from main import Game
-    from settings import H, W
-    from theme import theme
+    from hexawar.main import Game
+    from hexawar.settings import H, W
+    from hexawar.theme import theme
 
     sc = pg.display.set_mode((W, H))
     game = Game(sc)
@@ -91,7 +93,7 @@ def main():
     game.tilemap.clear()
     game.set_owner(1)
     game._paint_line((0, 0), (5, 3))
-    from hexgrid import line
+    from hexawar.core.hexgrid import line
     expected = line((0, 0), (5, 3))
     check('кисть закрашивает всю линию',
           all(game.tilemap.tile(c, r).owner == 1 for c, r in expected))

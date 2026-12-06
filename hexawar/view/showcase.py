@@ -12,12 +12,12 @@
 import pygame as pg
 
 from config import map_config
-from fonts import fonts
-from renderer import Layer
-from settings import W, H
-from sprites import cache
-from theme import theme
-from widgets import draw_panel
+from hexawar.fonts import fonts
+from hexawar.view.renderer import Layer
+from hexawar.settings import W, H
+from hexawar.view.sprites import cache
+from hexawar.theme import theme
+from hexawar.view.widgets import draw_panel
 
 # Строки витрины: подпись, владелец, подсветка.
 ROWS = (

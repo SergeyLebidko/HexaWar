@@ -68,23 +68,24 @@ def main():
     pg.init()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    sc, view, hud, showcase, renderer = build('M', 'light', True)
-    view.set_hover((11, 8))
-    renderer.invalidate_all()
-    renderer.draw()
-    save(sc, 'preview-light.png')
-
+    # Тёмная тема — основная, поэтому и превью начинается с неё.
     sc, view, hud, showcase, renderer = build('M', 'dark', True)
     view.set_hover((11, 8))
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-dark.png')
 
-    sc, view, hud, showcase, renderer = build('S', 'light', False)
+    sc, view, hud, showcase, renderer = build('M', 'light', True)
+    view.set_hover((11, 8))
+    renderer.invalidate_all()
+    renderer.draw()
+    save(sc, 'preview-light.png')
+
+    sc, view, hud, showcase, renderer = build('S', 'dark', False)
     renderer.draw()
     save(sc, 'preview-flat.png')
 
-    sc, view, hud, showcase, renderer = build('S', 'light', True)
+    sc, view, hud, showcase, renderer = build('S', 'dark', True)
     showcase.toggle()
     renderer.invalidate_all()
     renderer.draw()

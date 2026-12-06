@@ -109,6 +109,10 @@ DARK = {
 
 THEMES = {'light': LIGHT, 'dark': DARK}
 
+# Оформление по умолчанию — тёмное, как в Hexagon: интерфейс игры задуман
+# тёмным, а светлая тема остаётся вариантом для тех, кому удобнее.
+DEFAULT_THEME = 'dark'
+
 # Игроки: номер игрока -> ключи цветов в теме. Пустая ячейка — отдельная
 # пара ключей, потому что это не игрок, а базовое состояние карты.
 PLAYER_KEYS = {
@@ -122,7 +126,7 @@ PLAYER_NAMES = {1: 'Чёрные', 2: 'Белые'}
 class ThemeManager:
     """Хранит активную тему и уведомляет об её смене."""
 
-    def __init__(self, name='light'):
+    def __init__(self, name=DEFAULT_THEME):
         self.current = THEMES[name]
 
     @property

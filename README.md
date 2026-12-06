@@ -6,9 +6,11 @@
 Проект находится в начале разработки: сейчас готова карта и визуальный
 фундамент, игровые правила и ИИ появятся позже.
 
-![Карта](screenshots/preview-light.png)
+![Карта](screenshots/preview-dark.png)
 
-![Тёмная тема](screenshots/preview-dark.png)
+Светлая тема — вариант оформления:
+
+![Светлая тема](screenshots/preview-light.png)
 
 ## Что уже есть
 

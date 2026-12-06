@@ -109,12 +109,15 @@ def main():
     # --- смена темы не теряет владельцев ---
     game.demo_split()
     owners_before = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
+    before_theme = theme.name
     game.switch_theme()
     owners_after = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
     check('смена темы не меняет карту', owners_before == owners_after)
-    check('тема переключилась', theme.name == 'dark')
+    check('тема переключилась', theme.name != before_theme,
+          '%s -> %s' % (before_theme, theme.name))
     game.switch_theme()
-    check('тема переключается обратно', theme.name == 'light')
+    check('тема переключается обратно', theme.name == before_theme,
+          '%s != %s' % (theme.name, before_theme))
 
     # --- объём гексов ---
     from config import volume

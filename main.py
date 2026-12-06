@@ -200,30 +200,42 @@ class Game:
             self.mapview.invalidate_all()
             self.mapview.set_hover(None)
             return
+
         if self.showcase.visible:
+            return
+
+        # Курсор над панелью не должен подсвечивать гекс: панель перекрывает
+        # карту, и подсветка оказалась бы под ней.
+        if event.pos[1] < HUD_HEIGHT:
+            self.mapview.set_hover(None)
             return
 
         if self.painting and self._pending_paint is not None:
             # При быстром движении мыши события приходят реже, чем кадры, и
             # линия между соседними точками рвётся. Закрашиваем все клетки
             # на отрезке, чтобы «карандаш» не оставлял дыр.
-            self._paint_line(self._pending_paint, self._tile_under(event.pos))
-            self._pending_paint = self._tile_under(event.pos)
+            tile = self._tile_under(event.pos)
+            self._paint_line(self._pending_paint, tile)
+            self._pending_paint = tile
 
         self.mapview.set_hover(self._tile_under(event.pos))
 
     def _on_mouse_down(self, event):
-        if self.showcase.visible:
-            return
-
         # Клики по панели не должны начинать рисование на карте. Кнопки
         # обрабатываются первыми, а остальная площадь панели перехватывается
         # целиком: иначе нажатие на пустое место шапки красило верхний гекс.
+        #
+        # Это делается до проверки витрины: панель остаётся видимой поверх
+        # неё, и кнопкой «Витрина» экран должен закрываться так же, как
+        # открывается.
         if event.pos[1] < HUD_HEIGHT:
             if event.button == pg.BUTTON_LEFT:
                 action = self.hud.action_at(event.pos)
                 if action is not None:
                     self._run_action(action)
+            return
+
+        if self.showcase.visible:
             return
 
         if event.button == pg.BUTTON_LEFT:

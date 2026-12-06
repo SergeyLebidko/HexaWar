@@ -99,25 +99,29 @@ class MapView(Layer):
             return
         self.surface.blit(sprite, (left, top))
 
-    def set_hover(self, col, row):
+    def set_hover(self, cell):
         """Меняет подсвеченную клетку, перерисовывая только обе.
+
+        Принимает клетку целиком — (col, row) или None, если курсор ушёл с
+        карты. Так вызывающему коду не нужно разбирать её на координаты, и
+        порядок аргументов не может перепутаться.
 
         Сравнение с прежней клеткой нужно, чтобы не инвалидировать карту на
         каждое движение мыши: подсветка — единственное, что меняется при
         простом движении курсора.
         """
-        if self.hover == (col, row):
+        if cell is not None and not self.tilemap.in_bounds(*cell):
+            cell = None
+        if self.hover == cell:
             return
-        for cell in (self.hover, (col, row)):
-            if cell is None:
+        for old in (self.hover, cell):
+            if old is None:
                 continue
-            if not self.tilemap.in_bounds(*cell):
-                continue
-            x, y = self.screen_center(*cell)
+            x, y = self.screen_center(*old)
             size = map_config.radius * 2 * self.camera.zoom + 60
             self.invalidate(pg.Rect(int(x - size / 2), int(y - size / 2),
                                     int(size), int(size)))
-        self.hover = (col, row)
+        self.hover = cell
 
     def repaint_tile(self, col, row):
         """Просит перерисовать одну клетку после смены владельца."""

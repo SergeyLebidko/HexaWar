@@ -99,12 +99,16 @@ python3 -m venv .venv
 ```
 .venv/bin/python -m unittest discover -s tests -v
 SDL_VIDEODRIVER=dummy .venv/bin/python tests/test_behaviour.py
+SDL_VIDEODRIVER=dummy .venv/bin/python tests/test_events.py
 SDL_VIDEODRIVER=dummy .venv/bin/python tests/smoke_render.py
 ```
 
 Первая команда проверяет математику гексов, вторая — связку камеры, карты
-и обработки ввода, третья собирает кадры без окна и сохраняет их
-в `screenshots/`. Отрендеренные PNG не попадают в репозиторий.
+и покраски, третья прогоняет настоящие события pygame (движение мыши, клики
+по всем кнопкам, колесо, клавиши) через обработчик. Прямой вызов методов
+скрывает несовпадение сигнатур, поэтому события проверяются отдельно.
+Четвёртая собирает кадры без окна и сохраняет их в `screenshots/`.
+Отрендеренные PNG не попадают в репозиторий.
 
 ## Дальше
 

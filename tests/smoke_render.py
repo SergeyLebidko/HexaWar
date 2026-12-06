@@ -72,7 +72,7 @@ def main():
     save(sc, 'smoke-light-small.png')
 
     # Наведение: подсветка должна появиться без полной перерисовки.
-    view.set_hover(4, 4)
+    view.set_hover((4, 4))
     renderer.draw()
     save(sc, 'smoke-light-hover.png')
 

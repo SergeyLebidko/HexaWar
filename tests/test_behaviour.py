@@ -31,6 +31,97 @@ def check(name, condition, details=''):
         failures.append(name)
 
 
+def check_tiles_have_no_gaps(game):
+    """Внутри карты не должно быть прозрачных пикселей между гексами.
+
+    Проверяются точки, лежащие заведомо внутри каждой клетки. Если бы между
+    гексами остался зазор, здесь оказался бы фон, а не заливка.
+    """
+    from hexawar.core.hexshape import hexagon_points, point_in_polygon
+
+    view = game.mapview
+    surface = view.surface
+    radius = game.camera.zoom * 44
+    # Отступ от границы: пиксели ровно на стыке не считаем, там шов.
+    inner_radius = radius - 2.5
+    if inner_radius <= 2:
+        return
+
+    missing = 0
+    checked = 0
+    for row, tiles in enumerate(game.tilemap.tiles):
+        for tile in tiles:
+            cx, cy = view.screen_center(tile.col, tile.row)
+            # Точки по шести направлениям от центра: они далеко от шва.
+            points = hexagon_points(cx, cy, inner_radius)
+            for px, py in points:
+                x, y = int(px), int(py)
+                if not (0 <= x < surface.get_width() and 0 <= y < surface.get_height()):
+                    continue
+                if not point_in_polygon(px, py, points):
+                    continue
+                checked += 1
+                if surface.get_at((x, y))[3] == 0:
+                    missing += 1
+
+    check('между гексами нет прозрачных щелей (%d точек)' % checked,
+          missing == 0, 'прозрачных точек: %d' % missing)
+
+
+def check_seam_is_single(game):
+    """На границе двух гексов ровно одна тёмная полоса, а не две.
+
+    Проверка идёт по пустым клеткам: на них шов темнее заливки, и его легко
+    отличить. Чёрные клетки для замера не годятся — они сами тёмные.
+    """
+    from hexawar.settings import SEAM_WIDTH
+
+    # Пустая карта: любая тёмная полоса на разрезе — это шов и только он.
+    game.tilemap.clear()
+    game.mapview.invalidate_all()
+    game.renderer.draw()
+
+    view = game.mapview
+    surface = view.surface
+    row = game.tilemap.rows // 2
+    _, y = view.screen_center(0, row)
+    y = int(y)
+    if not (0 <= y < surface.get_height()):
+        return
+
+    width = max(1, int(round(SEAM_WIDTH * view.camera.zoom)))
+    # Шов ищем по цвету из темы, а не по «тёмности»: порог на глаз ломается
+    # при смене оттенков, а сравнение с цветом темы — нет.
+    from hexawar.theme import theme
+    seam = theme.seam
+    fill = theme.tile_fill(0)
+    limit = (sum(seam) + sum(fill)) / 6
+
+    runs = []
+    run = 0
+    for x in range(1, surface.get_width() - 1):
+        pixel = surface.get_at((x, y))
+        if pixel[3] == 0:
+            run = 0
+            continue
+        dark = sum(pixel[:3]) / 3 < limit
+        if dark:
+            run += 1
+        elif run:
+            runs.append(run)
+            run = 0
+
+    check('шов между гексами найден', bool(runs))
+    if not runs:
+        return
+
+    too_wide = [r for r in runs if r > width + 2]
+    check('шов между гексами одиночный, не двойной',
+          not too_wide,
+          'найдено полос %d, ожидаемая ширина %d, получено %s'
+          % (len(runs), width, runs[:10]))
+
+
 def main():
     pg.init()
     pg.display.set_mode((10, 10))
@@ -131,6 +222,9 @@ def main():
     game.mapview.invalidate_all()
     game.renderer.draw()
     check('кадр собирается', True)
+
+    check_tiles_have_no_gaps(game)
+    check_seam_is_single(game)
 
     # --- витрина ---
     game.showcase.toggle()

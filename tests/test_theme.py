@@ -16,7 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from hexawar.theme import (DEFAULT_THEME, DARK, LIGHT, PLAYER_KEYS,  # noqa: E402
+from hexawar.core.color import tint  # noqa: E402
+from hexawar.settings import BEVEL_STRENGTH  # noqa: E402
+from hexawar.theme import (DARK, DEFAULT_THEME, LIGHT, PLAYER_KEYS,  # noqa: E402
                            THEMES, ThemeManager)
 
 
@@ -56,18 +58,28 @@ class DarkThemeTest(unittest.TestCase):
         self.assertLess(sum(top) / 3, 60, 'фон слишком светлый: %s' % (top,))
 
     def test_black_player_stands_out(self):
-        """Чёрные гексы не сливаются с фоном тёмной темы.
+        """Чёрные гексы различимы на тёмной теме.
 
-        Заливка может быть близка к фону, но кромка обязана быть заметно
-        светлее — иначе на тёмной теме гекс теряет силуэт.
+        Заливка почти совпадает с фоном, поэтому силуэт держат фаска и шов:
+        без них чёрный гекс растворился бы в подложке. Проверяем именно их,
+        а не заливку.
         """
         fill = DARK['black_fill']
-        border = DARK['black_border']
-        background = sum(DARK['background_top']) / 3
-        self.assertGreater(border[0], fill[0])
-        self.assertGreater(border[0] - background, 40,
-                           'кромка чёрного гекса (%s) слишком близка к фону (%.0f)'
-                           % (border, background))
+        bevel_edge = tint(fill, 1.0 + BEVEL_STRENGTH)
+        self.assertGreater(sum(bevel_edge) / 3 - sum(fill) / 3, 5,
+                           'фаска чёрного гекса слишком слабая: %s на %s'
+                           % (bevel_edge, fill))
+
+    def test_seam_visible_on_black(self):
+        """Шов не теряется на чёрных гексах тёмной темы.
+
+        Он темнее заливки, но не настолько, чтобы слиться: иначе между двумя
+        чёрными клетками границы не было бы видно.
+        """
+        difference = sum(abs(a - b) for a, b in zip(DARK['seam'], DARK['black_fill']))
+        self.assertGreater(difference, 30,
+                           'шов %s сливается с чёрной заливкой %s'
+                           % (DARK['seam'], DARK['black_fill']))
 
     def test_white_player_visible_on_dark(self):
         self.assertGreater(sum(DARK['white_fill']) / 3, 200)
@@ -87,30 +99,84 @@ class DarkThemeTest(unittest.TestCase):
         self.assertGreater(text - panel, 100)
 
 
+class SeamTest(unittest.TestCase):
+    """Шов — единственная граница между гексами, поэтому он должен читаться."""
+
+    def test_seam_differs_from_light_fills(self):
+        """На светлых заливках шов обязан быть заметен.
+
+        Именно там он несёт всю работу по разделению клеток. На чёрной
+        заливке тёмной темы шов почти сливается намеренно: там силуэт держит
+        светлая фаска, а светлая сетка на поле выглядела бы навязчиво.
+        """
+        for theme in (LIGHT, DARK):
+            seam = theme['seam']
+            for owner in (0, 2):
+                fill = theme[PLAYER_KEYS[owner]] if owner else theme['empty_fill']
+                difference = sum(abs(a - b) for a, b in zip(seam, fill))
+                self.assertGreater(
+                    difference, 30,
+                    'в теме %s шов %s слишком близок к заливке %s'
+                    % (theme['name'], seam, fill))
+
+    def test_seam_is_subtle(self):
+        """Шов не перетягивает внимание на себя.
+
+        Сравниваем с разницей между заливками игроков: граница клеток должна
+        быть слабее, чем различие «чья это клетка». Иначе сетка читается
+        сильнее карты.
+        """
+        manager = ThemeManager()
+        for name in THEMES:
+            manager.current = THEMES[name]
+            seam = manager.seam
+            empty = manager.tile_fill(0)
+            black = manager.tile_fill(1)
+            white = manager.tile_fill(2)
+            subtle = sum(abs(a - b) for a, b in zip(seam, empty))
+            strongest = max(sum(abs(a - b) for a, b in zip(black, empty)),
+                            sum(abs(a - b) for a, b in zip(white, empty)))
+            self.assertLess(subtle, strongest,
+                            'в теме %s шов (%s) спорит с заливками' % (name, seam))
+
+    def test_seam_survives_theme_switch(self):
+        """У обеих тем шов есть и он разный: иначе светлая тема станет грязной."""
+        self.assertIn('seam', LIGHT)
+        self.assertIn('seam', DARK)
+        self.assertNotEqual(LIGHT['seam'], DARK['seam'])
+
+    def test_manager_exposes_seam(self):
+        manager = ThemeManager('dark')
+        self.assertEqual(manager.seam, DARK['seam'])
+        manager.toggle()
+        self.assertEqual(manager.seam, LIGHT['seam'])
+
+
 class TileColorsTest(unittest.TestCase):
-    def test_player_colors_resolve(self):
+    def test_player_fills_resolve(self):
         manager = ThemeManager()
         for owner in PLAYER_KEYS:
-            fill, border = manager.tile_colors(owner)
-            self.assertNotEqual(fill, border)
+            fill = manager.tile_fill(owner)
             self.assertEqual(len(fill), 3)
-            self.assertEqual(len(border), 3)
 
-    def test_empty_owner_has_colors(self):
+    def test_empty_owner_has_fill(self):
         manager = ThemeManager()
-        fill, border = manager.tile_colors(0)
-        self.assertEqual(len(fill), 3)
-        self.assertEqual(len(border), 3)
+        self.assertEqual(len(manager.tile_fill(0)), 3)
 
     def test_black_and_white_differ(self):
         manager = ThemeManager()
-        self.assertNotEqual(manager.tile_colors(1), manager.tile_colors(2))
+        self.assertNotEqual(manager.tile_fill(1), manager.tile_fill(2))
 
-    def test_tile_colors_change_with_theme(self):
+    def test_fills_change_with_theme(self):
         manager = ThemeManager('dark')
-        dark_colors = manager.tile_colors(2)
+        dark_fill = manager.tile_fill(2)
         manager.toggle()
-        self.assertNotEqual(dark_colors, manager.tile_colors(2))
+        self.assertNotEqual(dark_fill, manager.tile_fill(2))
+
+    def test_unknown_owner_falls_back_to_empty(self):
+        """Неизвестный владелец не должен ронять отрисовку."""
+        manager = ThemeManager()
+        self.assertEqual(manager.tile_fill(99), manager.tile_fill(0))
 
 
 if __name__ == '__main__':

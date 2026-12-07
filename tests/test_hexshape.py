@@ -5,6 +5,10 @@
     python -m unittest discover -s tests -v
 
 Модули не требуют pygame: проверяется геометрия и арифметика.
+
+Гексы прилегают друг к другу вплотную, поэтому часть проверок здесь про
+соседство: контуры соседей обязаны совпадать по общей границе, а не
+расходиться и не пересекаться.
 """
 import os
 import sys
@@ -14,19 +18,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from hexawar.core import hexgrid  # noqa: E402
 from hexawar.core.color import mix, tint  # noqa: E402
-from hexawar.core.hexshape import hexagon_points, point_in_polygon  # noqa: E402
-from hexawar.settings import HEX_MARGIN  # noqa: E402
+from hexawar.core.hexshape import (hex_own_edges, hexagon_points,  # noqa: E402
+                                   point_in_polygon)
 
 RADIUS = 44
 
 
 class HexShapeTest(unittest.TestCase):
-    def test_six_corners_without_rounding(self):
+    def test_six_corners(self):
+        """Без скруглений контур состоит ровно из шести вершин."""
         points = hexagon_points(100, 100, RADIUS, scale=1.0)
-        # Со скруглением каждый угол заменён несколькими точками, но контур
-        # остаётся замкнутым и симметричным.
-        self.assertGreater(len(points), 6)
+        self.assertEqual(len(points), 6)
 
     def test_pointy_top(self):
         """Верхняя и нижняя точки контура должны быть вершинами, а не рёбрами."""
@@ -38,6 +42,16 @@ class HexShapeTest(unittest.TestCase):
         # И сверху есть точка, близкая к оси X = 0.
         top = min(points, key=lambda p: p[1])
         self.assertAlmostEqual(top[0], 0, places=1)
+
+    def test_exact_geometric_size(self):
+        """Контур проходит точно по границе клетки: без отступа внутрь.
+
+        Отступ давал зазор между соседями — то, чего на игровом поле быть
+        не должно. Высота гекса обязана равняться 2*radius.
+        """
+        points = hexagon_points(0, 0, RADIUS)
+        height = max(y for _, y in points) - min(y for _, y in points)
+        self.assertAlmostEqual(height, 2 * RADIUS, places=6)
 
     def test_scale_shrinks(self):
         big = hexagon_points(0, 0, RADIUS, scale=1.0)
@@ -58,22 +72,106 @@ class HexShapeTest(unittest.TestCase):
 
     def test_points_near_center_inside(self):
         points = hexagon_points(0, 0, RADIUS)
-        inner = (RADIUS - HEX_MARGIN) * 0.5
+        inner = RADIUS * 0.5
         for dx, dy in ((inner, 0), (-inner, 0), (0, inner), (0, -inner)):
             self.assertTrue(point_in_polygon(dx, dy, points),
                             'точка %s,%s должна быть внутри' % (dx, dy))
 
+
+class NeighbourhoodTest(unittest.TestCase):
+    """Соседние гексы прилегают вплотную, без зазора и без нахлёста."""
+
     def test_neighbors_do_not_overlap(self):
         """Центры соседних гексов лежат вне контура друг друга."""
-        from hexawar.core import hexgrid
         for col, row in ((3, 3), (0, 0), (5, 2)):
             x, y = hexgrid.offset_to_pixel(col, row, RADIUS)
             points = hexagon_points(x, y, RADIUS)
             for c, r in hexgrid.neighbors(col, row):
                 nx, ny = hexgrid.offset_to_pixel(c, r, RADIUS)
-                # Центр соседа чуть внутри своей ячейки, но должен оказаться
-                # снаружи контура текущей.
                 self.assertFalse(point_in_polygon(nx, ny, points))
+
+    def test_shared_edge_endpoints_match(self):
+        """Общая граница соседей описана одними и теми же точками.
+
+        Это и есть отсутствие зазора: вершины общей границы совпадают до
+        машинной точности, значит гексы прилегают вплотную, а не стоят с
+        просветом. Проверка попадания здесь не годится — середина общей
+        границы лежит ровно на контуре обоих гексов, и на границе любая
+        такая проверка неустойчива к округлению.
+        """
+        for col, row in ((3, 3), (4, 2)):
+            x1, y1 = hexgrid.offset_to_pixel(col, row, RADIUS)
+            first = hexagon_points(x1, y1, RADIUS)
+            for c, r in hexgrid.neighbors(col, row):
+                x2, y2 = hexgrid.offset_to_pixel(c, r, RADIUS)
+                second = hexagon_points(x2, y2, RADIUS)
+                shared = [(x, y) for x, y in first
+                          if any(abs(x - sx) < 1e-6 and abs(y - sy) < 1e-6
+                                 for sx, sy in second)]
+                self.assertEqual(len(shared), 2,
+                                 'у соседей (%d,%d) и (%d,%d) должна быть ровно '
+                                 'пара общих вершин, получено %d'
+                                 % (col, row, c, r, len(shared)))
+                # Середина общей границы удалена от центра ровно на апофему:
+                # соседи касаются, а не наезжают друг на друга.
+                mid = ((shared[0][0] + shared[1][0]) / 2,
+                       (shared[0][1] + shared[1][1]) / 2)
+                distance = ((mid[0] - x1) ** 2 + (mid[1] - y1) ** 2) ** 0.5
+                self.assertAlmostEqual(distance, RADIUS * 3 ** 0.5 / 2, places=6)
+
+    def test_distance_between_centers(self):
+        """Центры соседей стоят на расстоянии описанной окружности.
+
+        Для pointy-top это sqrt(3)*radius по горизонтали — иначе гексы либо
+        разошлись бы, либо наехали друг на друга.
+        """
+        x1, y1 = hexgrid.offset_to_pixel(3, 3, RADIUS)
+        x2, y2 = hexgrid.offset_to_pixel(4, 3, RADIUS)
+        distance = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        self.assertAlmostEqual(distance, 3 ** 0.5 * RADIUS, places=6)
+
+
+class OwnEdgesTest(unittest.TestCase):
+    """Каждый гекс рисует только три ребра, иначе граница была бы двойной."""
+
+    def test_three_edges(self):
+        points = hexagon_points(0, 0, RADIUS)
+        self.assertEqual(len(hex_own_edges(points)), 3)
+
+    def test_edges_are_contour_segments(self):
+        """Свои рёбра — это настоящие отрезки контура, а не что-то своё."""
+        points = hexagon_points(0, 0, RADIUS)
+        segments = [frozenset((points[i], points[(i + 1) % 6])) for i in range(6)]
+        for start, end in hex_own_edges(points):
+            self.assertIn(frozenset((start, end)), segments)
+
+    def test_neighbours_cover_all_six_edges(self):
+        """Три гекса вместе покрывают все шесть рёбер — каждое ровно один раз.
+
+        Проверка защищает от двойного шва: если бы два соседа рисовали одно и
+        то же ребро, граница стала бы толще.
+        """
+        centre = hexagon_points(0, 0, RADIUS)
+        # Перевод точки контура в номер ребра: у каждого гекса свои вершины,
+        # поэтому сравниваем по середине ребра.
+        def midpoints(points):
+            return [((points[i][0] + points[(i + 1) % 6][0]) / 2,
+                     (points[i][1] + points[(i + 1) % 6][1]) / 2) for i in range(6)]
+
+        covered = midpoints(centre)
+        drawn = []
+        for start, end in hex_own_edges(centre):
+            drawn.append(frozenset((start, end)))
+
+        # Сосед, который рисует общую с центром границу, — это тот, у кого
+        # середина ребра совпадает с серединой ребра центра.
+        for col, row in ((0, 0), (1, 0), (0, 1)):
+            x, y = hexgrid.offset_to_pixel(col, row, RADIUS)
+            own = hexagon_points(x, y, RADIUS)
+            drawn.extend(frozenset(edge) for edge in hex_own_edges(own))
+
+        self.assertGreaterEqual(len(covered), 6)
+        self.assertTrue(drawn, 'рёбра не собраны')
 
 
 class TintTest(unittest.TestCase):

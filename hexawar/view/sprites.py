@@ -11,6 +11,14 @@
 Сосед рисует свою оболочку так же, поэтому на общей границе оказывается по
 половине шва с каждой стороны — ровно одна линия, а не две.
 
+Заливка плоская: никакого градиента. Рельеф поля должен читаться по швам и
+по граням гексов игроков, а не по переливам цвета — градиент делал поле
+похожим на стёганое одеяло и спорил с сеткой.
+
+Объём (грани) получают только гексы игроков: у пустой ячейки граней нет,
+поэтому она остаётся ровным плоским пятном. Если объём выключен клавишей,
+гексы игроков тоже становятся плоскими.
+
 Каждый спрайт рисуется один раз и дальше только блитится. Отрисовка блитом
 дешевле, чем polygon + линии, поэтому визуальные эффекты не замедляют кадр.
 """
@@ -23,8 +31,7 @@ from config import map_config, volume
 from hexawar.core.color import tint
 from hexawar.core.hexshape import hexagon_points
 from hexawar.settings import (BEVEL_STRENGTH, BEVEL_WIDTH, SEAM_OVERLAP,
-                              SEAM_WIDTH, SPRITE_PAD, VOLUME_DARK,
-                              VOLUME_LIGHT)
+                              SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 
 # Направление на источник света для фаски. Свет падает сверху-слева.
@@ -37,59 +44,10 @@ def _int_points(points):
 
 
 def _mask(size, points):
-    """Маска по контуру гекса: ею обрезаются эффекты объёма."""
+    """Маска по контуру гекса: ею обрезаются грани."""
     mask = pg.Surface((size, size), pg.SRCALPHA)
     gfxdraw.filled_polygon(mask, _int_points(points), (255, 255, 255, 255))
     return mask
-
-
-def _gradient_body(size, cx, cy, radius, fill, scale):
-    """Вертикальный градиент, обрезанный по форме гекса.
-
-    "Плоский" вариант: без купола и фаски. Применяется к пустым ячейкам и
-    когда объём выключен.
-    """
-    body = pg.Surface((size, size), pg.SRCALPHA)
-    top, bottom = tint(fill, 1.12), tint(fill, 0.88)
-    for y in range(size):
-        t = y / max(1, size - 1)
-        color = (
-            int(top[0] + (bottom[0] - top[0]) * t),
-            int(top[1] + (bottom[1] - top[1]) * t),
-            int(top[2] + (bottom[2] - top[2]) * t),
-        )
-        pg.draw.line(body, color, (0, y), (size, y))
-
-    mask = _mask(size, hexagon_points(cx, cy, radius, scale))
-    body.blit(mask, (0, 0), special_flags=pg.BLEND_RGBA_MIN)
-    return body
-
-
-def _add_dome(layer, cx, cy, radius, scale, fill, dark, light):
-    """Радиальный градиент: светлое пятно смещено к верхнему левому углу.
-
-    Линейный градиент красит все гексы одинаково, поэтому они выглядят
-    плоскими плитками. Купол даёт центру объём: блик сверху-слева, тень
-    по краям.
-
-    Градиент считается в маленькой текстуре и растягивается: рисовать
-    десятки кругов в полном размере спрайта заметно дороже, а на глаз
-    разницы нет.
-    """
-    size = layer.get_size()[0]
-    small = 64
-    gradient = pg.Surface((small, small), pg.SRCALPHA)
-    origin_x, origin_y = int(small * 0.38), int(small * 0.30)
-    max_radius = int(small * 0.95)
-    for r in range(max_radius, 0, -1):
-        ratio = r / max_radius
-        color = tint(fill, dark + (light - dark) * (1 - ratio))
-        pg.draw.circle(gradient, (*color, 255), (origin_x, origin_y), r)
-
-    texture = pg.transform.smoothscale(gradient, (size, size))
-    texture.blit(_mask(size, hexagon_points(cx, cy, radius, scale)), (0, 0),
-                 special_flags=pg.BLEND_RGBA_MIN)
-    layer.blit(texture, (0, 0))
 
 
 def _add_bevel(layer, cx, cy, radius, scale, fill, width, strength):
@@ -97,11 +55,14 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, strength):
 
     Кольцо между контуром и сжатой копией делится на шесть трапеций по
     числу рёбер; яркость каждой считается по её нормали. Так у гекса
-    появляются настоящие грани, а не только градиент.
+    появляются настоящие грани, а не только заливка.
 
     Для светлых заливок фаска затемняет, для тёмных — осветляет: мягкое
     тонирование работает в обе стороны, поэтому чёрный гекс получает
     заметные грани, а белый — нетронутый блик.
+
+    Фаска намеренно заметнее шва: именно она отличает гекс игрока от пустой
+    ячейки, поэтому её нельзя делать почти невидимой.
     """
     size = layer.get_size()[0]
     r = radius * scale
@@ -138,7 +99,7 @@ def make_hex_sprite(radius, fill, seam, scale=1.0, pad=SPRITE_PAD,
     radius — радиус гекса в пикселях до масштабирования;
     pad — запас вокруг гекса под подсветку;
     glow — цвет подсветки (используется для ячейки под курсором);
-    volume — добавить объём (купол и фаску).
+    volume — добавить грани по рёбрам (только для гексов игроков).
     """
     size = int(2 * (radius * scale + pad))
     cx = cy = size / 2
@@ -155,17 +116,17 @@ def make_hex_sprite(radius, fill, seam, scale=1.0, pad=SPRITE_PAD,
     #    общей границе двух гексов остаётся полоса шириной в один шов, а не
     #    два. Запас SEAM_OVERLAP сюда не входит — он спрятан под заливкой
     #    соседа и нужен только против щели в один пиксель.
+    #
+    #    Заливка плоская: цвет один на весь гекс, без градиента.
     inset = SEAM_WIDTH * scale / 2
     inner_scale = scale * (radius * scale - inset) / (radius * scale)
+    body = _int_points(hexagon_points(cx, cy, radius, inner_scale))
+    gfxdraw.filled_polygon(layer, body, (*fill, 255))
+    gfxdraw.aapolygon(layer, body, (*fill, 255))
+
     if volume:
-        # Купол заменяет линейный градиент: два градиента друг на друге
-        # дали бы грязный цвет.
-        _add_dome(layer, cx, cy, radius, inner_scale, fill,
-                  VOLUME_DARK, VOLUME_LIGHT)
         _add_bevel(layer, cx, cy, radius, inner_scale, fill,
                    BEVEL_WIDTH * inner_scale, BEVEL_STRENGTH)
-    else:
-        layer.blit(_gradient_body(size, cx, cy, radius, fill, inner_scale), (0, 0))
 
     if glow:
         # Подсветка — яркое кольцо по всей кромке. В отличие от шва, ему нужны
@@ -193,9 +154,9 @@ class SpriteCache:
     SCALE_STEPS = 20
 
     # Верхняя граница кэша с запасом над максимальным зумом камеры (2.2).
-    # Раньше здесь стоял предел «20 шагов», то есть масштаб 1.0: при
-    # приближении карта растягивалась, а спрайты оставались прежнего
-    # размера — отсюда и были щели между гексами при зуме.
+    # С прежним пределом «20 шагов», то есть масштабом 1.0, при приближении
+    # карта растягивалась, а спрайты оставались прежнего размера — отсюда
+    # были щели между гексами при зуме.
     MAX_SCALE = 3.0
 
     def __init__(self):
@@ -229,8 +190,8 @@ class SpriteCache:
             theme.seam,
             scale=quantized,
             glow=theme['hover_glow'] if hover else None,
-            # Объём получают только гексы игроков: пустые ячейки остаются
-            # плоскими, иначе поле превращается в стёганое одеяло.
+            # Грани получают только гексы игроков: у пустых ячеек их нет,
+            # поэтому поле остаётся ровной плоской поверхностью.
             volume=volume.enabled and bool(owner),
         )
         self._cache[key] = sprite

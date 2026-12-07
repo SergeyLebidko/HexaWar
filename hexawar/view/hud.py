@@ -10,7 +10,7 @@ from config import map_config
 from hexawar.fonts import fonts
 from hexawar.view.renderer import Layer
 from hexawar.settings import W
-from hexawar.theme import PLAYER_NAMES, theme
+from hexawar.theme import theme
 from hexawar.view.widgets import Button
 
 PANEL_MARGIN = 16
@@ -30,6 +30,8 @@ class Hud(Layer):
         self.fps = 0.0
         self.counts = {0: 0, 1: 0, 2: 0}
         self.buttons = self._build_buttons()
+        # Подсветка кнопок должна быть верной с первого кадра, до перерисовки.
+        self._sync_active()
         self.invalidate(self.bounds)
 
     def _build_buttons(self):
@@ -44,6 +46,10 @@ class Hud(Layer):
 
         for size in ('S', 'M', 'L'):
             add(size, ('size', size), 36)
+        x += 12
+        add('Чёрные', ('owner', 1), 84)
+        add('Белые', ('owner', 2), 76)
+        add('Ластик', ('owner', 0), 78)
         x += 12
         add('Демо', 'demo', 70)
         add('Сброс', 'clear', 70)
@@ -76,10 +82,29 @@ class Hud(Layer):
             self.invalidate(self.bounds)
 
     def set_owner(self, owner):
+        """Выбирает активную кисть и сразу отражает это на панели.
+
+        Флаг active у кнопок выставляется здесь, а не только при перерисовке:
+        иначе состояние кнопки зависит от того, успел ли слой перерисоваться,
+        и по нему нельзя судить о выбранной фракции.
+        """
         if owner == self.owner:
             return
         self.owner = owner
+        self._sync_active()
         self.invalidate(self.bounds)
+
+    def _sync_active(self):
+        """Синхронизирует подсветку кнопок с текущим размером и кистью."""
+        for button in self.buttons:
+            if isinstance(button.action, tuple):
+                kind, value = button.action
+                if kind == 'size':
+                    button.active = value == map_config.size
+                elif kind == 'owner':
+                    button.active = value == self.owner
+            else:
+                button.active = False
 
     def set_stats(self, zoom, counts, fps):
         """Обновляет строку состояния справа на панели.
@@ -114,17 +139,17 @@ class Hud(Layer):
                      (bounds.left, bounds.bottom - 1),
                      (bounds.right, bounds.bottom - 1))
 
+        self._sync_active()
         for button in self.buttons:
-            button.active = button.action == ('size', map_config.size)
             button.draw(self.surface)
 
         self._draw_status()
         self._draw_stats()
 
     def _draw_status(self):
-        """Вторая строка панели: активная фракция."""
+        """Вторая строка панели: подсказка про кисти."""
         parts = [
-            'Фракция: %s' % PLAYER_NAMES.get(self.owner, 'нет'),
+            'Левая кнопка — красить, правая — стирать',
         ]
         font = fonts.medium(14)
         x = PANEL_MARGIN + 4

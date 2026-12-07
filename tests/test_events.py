@@ -153,23 +153,60 @@ def main():
     check('колесо отдаляет', abs(game.camera.zoom - before_zoom) < 1e-6)
 
     # --- все кнопки панели ---
-    click(game, (40 + 36 + 6, 33))  # M
+    # Ищем кнопки по подписи, а не по индексу: порядок в панели меняется,
+    # и тест не должен падать от того, что кнопку передвинули.
+    buttons = {button.label: button for button in game.hud.buttons}
+
+    click(game, buttons['M'].rect.center)
     check('кнопка M меняет размер', game.tilemap.cols == 14)
-    click(game, (40 + 36 + 6 + 36 + 6, 33))  # L
+    click(game, buttons['L'].rect.center)
     check('кнопка L меняет размер', game.tilemap.cols == 19)
 
-    click(game, game.hud.buttons[3].rect.center)  # Демо
+    # --- выбор фракции кнопками и рисование ими ---
+    click(game, buttons['Белые'].rect.center)
+    check('кнопка «Белые» выбирает белую кисть', game.paint_owner == 2)
+    check('выбранная фракция подсвечена на панели',
+          buttons['Белые'].active and not buttons['Чёрные'].active)
+
+    game.change_size('S')
+    game.tilemap.clear()
+    game.renderer.draw()
+    cx, cy = game.mapview.screen_center(3, 3)
+    click(game, (int(cx), int(cy)))
+    check('белая кисть ставит белый гекс', game.tilemap.tile(3, 3).owner == 2,
+          'получен владелец %d' % game.tilemap.tile(3, 3).owner)
+
+    click(game, buttons['Чёрные'].rect.center)
+    check('кнопка «Чёрные» выбирает чёрную кисть', game.paint_owner == 1)
+    cx, cy = game.mapview.screen_center(4, 3)
+    click(game, (int(cx), int(cy)))
+    check('чёрная кисть ставит чёрный гекс', game.tilemap.tile(4, 3).owner == 1,
+          'получен владелец %d' % game.tilemap.tile(4, 3).owner)
+
+    click(game, buttons['Ластик'].rect.center)
+    check('кнопка «Ластик» выбирает ластик', game.paint_owner == 0)
+    cx, cy = game.mapview.screen_center(3, 3)
+    click(game, (int(cx), int(cy)))
+    check('ластик стирает клетку', game.tilemap.tile(3, 3).owner == 0)
+
+    # Клавиши 1/2/0 должны переключать те же кисти и обновлять панель.
+    key(game, pg.K_2)
+    check('клавиша 2 подсвечивает кнопку «Белые»', buttons['Белые'].active)
+    key(game, pg.K_1)
+    check('клавиша 1 подсвечивает кнопку «Чёрные»', buttons['Чёрные'].active)
+
+    click(game, buttons['Демо'].rect.center)
     counts = game.tilemap.counts()
     check('кнопка демо делит карту', counts[1] > 0 and counts[2] > 0,
           str(counts))
 
-    click(game, game.hud.buttons[4].rect.center)  # Сброс
+    click(game, buttons['Сброс'].rect.center)
     check('кнопка сброса очищает карту', game.tilemap.counts()[1] == 0)
 
-    click(game, game.hud.buttons[5].rect.center)  # Витрина
+    click(game, buttons['Витрина'].rect.center)
     check('кнопка витрины открывает её', game.showcase.visible)
     game.renderer.draw()
-    click(game, game.hud.buttons[5].rect.center)
+    click(game, buttons['Витрина'].rect.center)
     check('кнопка витрины закрывает её', not game.showcase.visible)
 
     # --- клик по пустому месту панели не красит карту ---

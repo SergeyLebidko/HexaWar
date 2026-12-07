@@ -246,6 +246,8 @@ class Game:
     def _run_action(self, action):
         if isinstance(action, tuple) and action[0] == 'size':
             self.change_size(action[1])
+        elif isinstance(action, tuple) and action[0] == 'owner':
+            self.set_owner(action[1])
         elif action == 'demo':
             self.demo_split()
         elif action == 'clear':

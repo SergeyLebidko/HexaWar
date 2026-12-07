@@ -53,9 +53,42 @@ class PaletteTest(unittest.TestCase):
 
 class BackgroundTest(unittest.TestCase):
     def test_background_is_dark(self):
-        """Фон тёмной темы темнее светлых элементов интерфейса."""
+        """Фон остаётся тёмным: тема по-прежнему ночная, а не светлая."""
         top = DARK['background_top']
-        self.assertLess(sum(top) / 3, 60, 'фон слишком светлый: %s' % (top,))
+        self.assertLess(sum(top) / 3, 75, 'фон слишком светлый: %s' % (top,))
+
+    def test_field_is_lighter_than_before(self):
+        """Поле осветлено, но осталось тёмным.
+
+        Нижняя граница — прежняя палитра: если цвета вернут назад, тест
+        заметит. Верхняя — порог «это всё ещё тёмная тема».
+        """
+        previous_bg = (34, 38, 50)
+        previous_empty = (62, 69, 89)
+        self.assertGreater(sum(DARK['background_top']) / 3,
+                           sum(previous_bg) / 3,
+                           'фон не стал светлее прежнего')
+        self.assertGreater(sum(DARK['empty_fill']) / 3,
+                           sum(previous_empty) / 3,
+                           'пустая ячейка не стала светлее прежней')
+        self.assertLess(sum(DARK['empty_fill']) / 3, 150,
+                        'пустая ячейка уже не тёмная: %s' % (DARK['empty_fill'],))
+
+    def test_contrast_kept_after_lightening(self):
+        """После осветления ступени фона, шва и клетки не слиплись.
+
+        Осветлять все цвета «на глаз» нельзя: если шов сравняется с фоном,
+        сетка пропадёт, а если клетка сравняется с швом — она перестанет
+        читаться как отдельная ячейка.
+        """
+        def lum(color):
+            return sum(color[:3]) / 3
+
+        bg = lum(DARK['background_top'])
+        seam = lum(DARK['seam'])
+        empty = lum(DARK['empty_fill'])
+        self.assertGreater(seam - bg, 6, 'шов слился с фоном: %.0f и %.0f' % (seam, bg))
+        self.assertGreater(empty - seam, 10, 'клетка слилась со швом: %.0f и %.0f' % (empty, seam))
 
     def test_gradient_goes_darker_downwards(self):
         """Градиент фона идёт от светлого к тёмному, а не наоборот."""

@@ -162,6 +162,22 @@ class VolumeTest(unittest.TestCase):
                 'грани гекса %d почти не видны: максимальная разница %d'
                 % (owner, strongest))
 
+    def test_both_light_and_dark_bevel_edges_drawn(self):
+        """Нарисованы и светлые, и тёмные грани — с обеих сторон гекса.
+
+        Главный признак поломки, которую видно на скриншотах: у чёрного
+        гекса пропадают нижние (тёмные) грани, у белого — верхние (светлые).
+        Проверяем, что в спрайте есть оттенки и светлее, и темнее заливки.
+        """
+        for owner in (1, 2):
+            fill = theme.tile_fill(owner)
+            fill_lum = sum(fill) / 3
+            lums = [sum(color) / 3 for color in sprite_colors(owner)]
+            lighter = [value for value in lums if value > fill_lum + 15]
+            darker = [value for value in lums if value < fill_lum - 15]
+            self.assertTrue(lighter, 'у гекса %d нет светлых граней' % (owner,))
+            self.assertTrue(darker, 'у гекса %d нет тёмных граней' % (owner,))
+
 
 class SeamAndSizeTest(unittest.TestCase):
     """Шов остаётся, а спрайт не разрастается."""

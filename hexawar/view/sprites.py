@@ -28,9 +28,8 @@ import pygame as pg
 from pygame import gfxdraw
 
 from config import map_config, volume
-from hexawar.core.color import tint
 from hexawar.core.hexshape import hexagon_points
-from hexawar.settings import (BEVEL_STRENGTH, BEVEL_WIDTH, SEAM_OVERLAP,
+from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_OVERLAP,
                               SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 
@@ -50,16 +49,27 @@ def _mask(size, points):
     return mask
 
 
-def _add_bevel(layer, cx, cy, radius, scale, fill, width, strength):
+def _shift(color, delta):
+    """Сдвигает яркость на фиксированное число единиц, зажимая в 0..255.
+
+    Именно сдвиг, а не умножение: у почти чёрной заливки умножение почти
+    ничего не меняет (29 * 0.7 = 20, разница 9), а у почти белой не меняет
+    осветление (241 * 1.3 упирается в 255). Из-за этого у чёрного гекса
+    пропадали нижние грани, а у белого — верхние.
+    """
+    return tuple(max(0, min(255, channel + delta)) for channel in color)
+
+
+def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
     """Фаска по рёбрам: грани к свету светлее, от света темнее.
 
     Кольцо между контуром и сжатой копией делится на шесть трапеций по
     числу рёбер; яркость каждой считается по её нормали. Так у гекса
     появляются настоящие грани, а не только заливка.
 
-    Для светлых заливок фаска затемняет, для тёмных — осветляет: мягкое
-    тонирование работает в обе стороны, поэтому чёрный гекс получает
-    заметные грани, а белый — нетронутый блик.
+    Шаг задан в единицах яркости, поэтому обе грани видны на любой заливке:
+    и у тёмной, и у светлой клетки светлая грань светлее на столько же,
+    на сколько тёмная темнее.
 
     Фаска намеренно заметнее шва: именно она отличает гекс игрока от пустой
     ячейки, поэтому её нельзя делать почти невидимой.
@@ -81,7 +91,7 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, strength):
         normal_y = (outer[index][1] + outer[following][1]) / 2 - cy
         length = sqrt(normal_x * normal_x + normal_y * normal_y) or 1
         dot = (normal_x / length) * LIGHT_X + (normal_y / length) * LIGHT_Y
-        color = tint(fill, 1.0 + strength * dot)
+        color = _shift(fill, int(round(step * dot)))
         quad = [outer[index], outer[following], inner[following], inner[index]]
         points = _int_points(quad)
         gfxdraw.filled_polygon(ring, points, (*color, 255))
@@ -126,7 +136,7 @@ def make_hex_sprite(radius, fill, seam, scale=1.0, pad=SPRITE_PAD,
 
     if volume:
         _add_bevel(layer, cx, cy, radius, inner_scale, fill,
-                   BEVEL_WIDTH * inner_scale, BEVEL_STRENGTH)
+                   BEVEL_WIDTH * inner_scale, BEVEL_STEP)
 
     if glow:
         # Подсветка — яркое кольцо по всей кромке. В отличие от шва, ему нужны

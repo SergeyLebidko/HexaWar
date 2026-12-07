@@ -16,8 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from hexawar.core.color import tint  # noqa: E402
-from hexawar.settings import BEVEL_STRENGTH  # noqa: E402
+from hexawar.settings import BEVEL_STEP  # noqa: E402
 from hexawar.theme import DARK, PLAYER_KEYS, ThemeManager  # noqa: E402
 
 # Ключи, без которых отрисовка упадёт или покажет мусор. Проверяются явно:
@@ -87,8 +86,16 @@ class BackgroundTest(unittest.TestCase):
         bg = lum(DARK['background_top'])
         seam = lum(DARK['seam'])
         empty = lum(DARK['empty_fill'])
-        self.assertGreater(seam - bg, 6, 'шов слился с фоном: %.0f и %.0f' % (seam, bg))
-        self.assertGreater(empty - seam, 10, 'клетка слилась со швом: %.0f и %.0f' % (empty, seam))
+
+        # Шов идёт между клетками и должен отличаться и от подложки, и от
+        # самой клетки. Направление не важно: он может быть темнее фона —
+        # тогда читается как канавка между плитками.
+        self.assertGreater(abs(seam - bg), 6,
+                           'шов слился с фоном: %.0f и %.0f' % (seam, bg))
+        self.assertGreater(empty - seam, 25,
+                           'клетка слилась со швом: %.0f и %.0f' % (empty, seam))
+        self.assertGreater(empty - bg, 20,
+                           'клетка слилась с фоном: %.0f и %.0f' % (empty, bg))
 
     def test_gradient_goes_darker_downwards(self):
         """Градиент фона идёт от светлого к тёмному, а не наоборот."""
@@ -119,18 +126,40 @@ class PlayerTileTest(unittest.TestCase):
     def test_white_player_visible_on_dark(self):
         self.assertGreater(sum(DARK['white_fill']) / 3, 200)
 
-    def test_black_player_stands_out(self):
-        """Чёрные гексы различимы на тёмной теме.
+    def test_both_bevel_edges_visible_for_players(self):
+        """У обеих фракций видны и светлые, и тёмные грани.
 
-        Заливка почти совпадает с фоном, поэтому силуэт держат фаска и шов:
-        без них чёрный гекс растворился бы в подложке. Проверяем именно их,
-        а не заливку.
+        Фаска сдвигает яркость на фиксированный шаг, поэтому светлая грань
+        обязана отличаться от заливки, а тёмная — тоже. Раньше у чёрного
+        гекса тёмная грань отличалась на 9 единиц, а у белого светлая на 4,
+        и эти рёбра визуально пропадали.
         """
-        fill = DARK['black_fill']
-        bevel_edge = tint(fill, 1.0 + BEVEL_STRENGTH)
-        self.assertGreater(sum(bevel_edge) / 3 - sum(fill) / 3, 5,
-                           'фаска чёрного гекса слишком слабая: %s на %s'
-                           % (bevel_edge, fill))
+        for owner in PLAYER_KEYS:
+            fill = DARK[PLAYER_KEYS[owner]]
+            light = tuple(min(255, c + BEVEL_STEP) for c in fill)
+            dark = tuple(max(0, c - BEVEL_STEP) for c in fill)
+            light_step = sum(light) / 3 - sum(fill) / 3
+            dark_step = sum(fill) / 3 - sum(dark) / 3
+            self.assertGreater(light_step, 25,
+                               'у фракции %d светлая грань почти не видна: %.0f'
+                               % (owner, light_step))
+            self.assertGreater(dark_step, 25,
+                               'у фракции %d тёмная грань почти не видна: %.0f'
+                               % (owner, dark_step))
+
+    def test_player_fills_keep_room_for_bevel(self):
+        """Заливки игроков не упираются в края шкалы.
+
+        Если чёрный слишком темен, а белый слишком светел, фаске некуда
+        сдвигаться и объём пропадает на одной из сторон.
+        """
+        for owner in PLAYER_KEYS:
+            fill = DARK[PLAYER_KEYS[owner]]
+            lum = sum(fill) / 3
+            self.assertGreater(lum, BEVEL_STEP,
+                               'заливка %d слишком темная для фаски' % owner)
+            self.assertLess(lum, 255 - BEVEL_STEP,
+                            'заливка %d слишком светлая для фаски' % owner)
 
     def test_empty_tile_visible_on_dark(self):
         """Пустая ячейка различима на фоне: заливка светлее подложки."""

@@ -7,11 +7,16 @@
 Камера переводит координаты карты в экранные; спрайты берутся из кэша по
 текущему масштабу. Так как зум у камеры квантован, кэш всегда попадает, а
 соседние гексы не расходятся на доли пикселя.
+
+Порядок отрисовки: сначала пустые клетки с зонами влияния, потом гексы
+игроков, потом граница контроля. Граница идёт последней, иначе соседние
+гексы перекрыли бы её своими гранями.
 """
 import pygame as pg
 
 from config import map_config
 from hexawar.core.hexgrid import pixel_to_offset
+from hexawar.view import influence_view
 from hexawar.view.renderer import Layer
 from hexawar.view.sprites import cache
 
@@ -22,6 +27,20 @@ class MapView(Layer):
         self.tilemap = tilemap
         self.camera = camera
         self.hover = None
+        self.zones = {}
+        self.zone_style = 'fill+dots'
+
+    def set_zone_style(self, style):
+        """Меняет вариант отрисовки влияния и просит перерисовать карту."""
+        if style == self.zone_style:
+            return
+        self.zone_style = style
+        self.invalidate_all()
+
+    def set_zones(self, zones):
+        """Принимает рассчитанное влияние и перерисовывает карту."""
+        self.zones = zones or {}
+        self.invalidate_all()
 
     def set_map(self, tilemap, camera):
         self.tilemap = tilemap
@@ -87,8 +106,25 @@ class MapView(Layer):
         if hover_tile is not None:
             self._draw_tile(hover_tile, rect, options, hover=True)
 
+        # Граница контроля — поверх гексов: иначе соседние спрайты срежут её
+        # своими гранями и от линии останутся обрывки. Вариант C рисуется
+        # без границы: он показывает только заливку.
+        if self.zone_style in ('fill-outline', 'fill+dots', 'fill+bars'):
+            influence_view.draw_control_outline(
+                self.surface, self, rect, first_col, last_col,
+                first_row, last_row)
+
     def _draw_tile(self, tile, rect, options, hover=False):
-        sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
+        if tile.owner:
+            sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
+        elif hover:
+            # Пустая клетка под курсором остаётся с кольцом, но сохраняет
+            # заливку зоны: иначе подсветка «съедала» бы влияние.
+            sprite = cache.hex_sprite(0, hover=True, **options)
+        else:
+            net = influence_view.net_at(self.zones, tile.col, tile.row)
+            sprite = cache.zone_sprite(net, self.zone_style,
+                                       scale=self.camera.zoom)
         x, y = self.screen_center(tile.col, tile.row)
         # Выравнивание в целые пиксели: иначе у соседних гексов появляются
         # разные зазоры из-за округления.
@@ -98,6 +134,13 @@ class MapView(Layer):
         if not rect.colliderect(area):
             return
         self.surface.blit(sprite, (left, top))
+
+    def center_world(self, col, row):
+        """Центр клетки в координатах карты — нужен отрисовке границы."""
+        return map_config.tile_center(col, row)
+
+    def screen_from_world(self, point):
+        return self.camera.world_to_screen(*point)
 
     def set_hover(self, cell):
         """Меняет подсвеченную клетку, перерисовывая только обе.

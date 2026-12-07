@@ -195,11 +195,18 @@ def main():
     game.set_owner(1)
     game._apply_paint(2, 2)
     check('покраска ставит владельца', game.tilemap.tile(2, 2).owner == 1)
+    # Перекрасить чужой гекс больше нельзя: правила влияния запрещают
+    # ставить на занятую клетку. Сначала стираем, потом ставим другого.
     game.set_owner(2)
     game._apply_paint(2, 2)
-    check('покраска перекрашивает', game.tilemap.tile(2, 2).owner == 2)
+    check('чужой гекс перекрасить нельзя', game.tilemap.tile(2, 2).owner == 1,
+          'получен владелец %d' % game.tilemap.tile(2, 2).owner)
     game._apply_paint(2, 2, owner=0)
     check('сброс возвращает пустую клетку', game.tilemap.tile(2, 2).owner == 0)
+    game._apply_paint(2, 2)
+    check('после сброса ставится другая фракция',
+          game.tilemap.tile(2, 2).owner == 2,
+          'получен владелец %d' % game.tilemap.tile(2, 2).owner)
 
     # --- линия кистью не оставляет разрывов ---
     game.tilemap.clear()

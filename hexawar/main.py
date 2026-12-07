@@ -7,6 +7,8 @@ pygame, поэтому здесь только связывание: камер�
 """
 import pygame as pg
 
+from hexawar.core import influence as influence_core
+from hexawar.core import rules
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
 from config import map_config, load_preferences, save_preferences
@@ -87,6 +89,7 @@ class Game:
         width, height = map_config.width, map_config.height
         self.camera.set_map(width, height, fit=True)
         self.mapview.set_map(self.tilemap, self.camera)
+        self.refresh_influence()
         self.hud.set_stats(self.camera.zoom, self.tilemap.counts(), 0)
         if not initial:
             self.renderer.invalidate_all()
@@ -187,6 +190,7 @@ class Game:
         # карту, и подсветка оказалась бы под ней.
         if event.pos[1] < HUD_HEIGHT:
             self.mapview.set_hover(None)
+            self.hud.set_hint('')
             return
 
         if self.painting and self._pending_paint is not None:
@@ -197,7 +201,12 @@ class Game:
             self._paint_line(self._pending_paint, tile)
             self._pending_paint = tile
 
-        self.mapview.set_hover(self._tile_under(event.pos))
+        cell = self._tile_under(event.pos)
+        self.mapview.set_hover(cell)
+        if cell is None:
+            self.hud.set_hint('')
+        else:
+            self.hud.set_hint(rules.describe(self.mapview.zones, cell))
 
     def _on_mouse_down(self, event):
         # Клики по панели не должны начинать рисование на карте. Кнопки
@@ -254,9 +263,17 @@ class Game:
             self.tilemap.clear()
             self.mapview.invalidate_all()
             self._sync_stats()
+        elif isinstance(action, tuple) and action[0] == 'zone':
+            self.set_zone_style(action[1])
         elif action == 'showcase':
             self.showcase.toggle()
             self.renderer.invalidate_all()
+
+    def set_zone_style(self, style):
+        """Меняет вариант отрисовки влияния и сохраняет его в настройках."""
+        self.hud.set_zone_style(style)
+        self.mapview.set_zone_style(style)
+        self._sync_stats()
 
     # --- действия ------------------------------------------------------
 
@@ -282,12 +299,35 @@ class Game:
             self._apply_paint(col, row)
 
     def _apply_paint(self, col, row, owner=None):
+        """Ставит или снимает гекс по правилам влияния.
+
+        Снятие (owner=0) правилами не ограничено: игрок всегда может стереть
+        свою клетку. Постановка идёт через rules.apply_placement, поэтому
+        запрет на чужой контроль и снятие окружённых гексов работают
+        одинаково для игрока и будущего ИИ.
+        """
         owner = self.paint_owner if owner is None else owner
-        changed = self.tilemap.paint(col, row, owner)
-        for tile in changed:
-            self.mapview.repaint_tile(tile.col, tile.row)
-        if changed:
-            self._sync_stats()
+        if owner == 0:
+            if self.tilemap.set_owner(col, row, 0):
+                self.refresh_influence()
+                self._sync_stats()
+            return
+
+        report = rules.apply_placement(self.tilemap, col, row, owner)
+        if not report.ok:
+            # Причина видна в панели: иначе клик просто «не срабатывает»
+            # без объяснений.
+            self.hud.set_hint(report.reason)
+            return
+        self.hud.set_hint('')
+        self.refresh_influence()
+        self._sync_stats()
+
+    def refresh_influence(self):
+        """Пересчитывает влияние и передаёт его отрисовке."""
+        self.mapview.set_zones(
+            influence_core.influence_map(rules.tiles_of(self.tilemap),
+                                         self.tilemap.cols, self.tilemap.rows))
 
     def _sync_stats(self):
         self.hud.set_stats(self.camera.zoom, self.tilemap.counts(),
@@ -299,8 +339,10 @@ class Game:
         self.hud.set_owner(owner)
 
     def demo_split(self):
+        # Демо ставит владельцев напрямую, в обход правил: иначе мгновенное
+        # снятие половины гексов сделало бы кнопку бессмысленной.
         self.tilemap.demo_split()
-        self.mapview.invalidate_all()
+        self.refresh_influence()
         self._sync_stats()
 
     def quit(self):

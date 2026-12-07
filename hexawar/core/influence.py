@@ -1,0 +1,112 @@
+"""Влияние гексов на соседние клетки.
+
+Каждый гекс влияет на все шесть соседних клеток с силой 1. Влияния одной
+фракции складываются, а итог считается разностью: влияния чёрных минус
+влияния белых. Если модуль разности достигает CONTROL_THRESHOLD, клетка
+считается контролируемой той стороной, в чью пользу перевес.
+
+Модуль не знает про pygame: только координаты и числа, поэтому правила
+проверяются тестами без окна.
+
+Важное свойство модели: у клетки ровно шесть соседей, поэтому влияние одной
+фракции никогда не превышает 6. Диапазон «просто влияния» (1..3) уже
+диапазона контроля (4..6) — это надо учитывать при подборе визуала.
+"""
+from hexawar.core.hexgrid import neighbors
+
+# Сколько нужно перевеса, чтобы клетка считалась контролируемой.
+CONTROL_THRESHOLD = 4
+
+# Номера фракций. Пустая клетка — 0, как и в TileMap.
+BLACK = 1
+WHITE = 2
+
+
+class Influence:
+    """Влияние на одну клетку: сколько давит каждая сторона.
+
+    Отдельный класс вместо голого кортежа: у значения есть смысл, и
+    обращаться к ``net``/``controlled`` понятнее, чем к индексам.
+    """
+
+    __slots__ = ('black', 'white')
+
+    def __init__(self, black=0, white=0):
+        self.black = black
+        self.white = white
+
+    @property
+    def net(self):
+        """Перевес: положительный — в пользу чёрных, отрицательный — белых."""
+        return self.black - self.white
+
+    def controlled_by(self, owner):
+        """Контролирует ли указанная фракция эту клетку."""
+        net = self.net
+        if owner == BLACK:
+            return net >= CONTROL_THRESHOLD
+        if owner == WHITE:
+            return net <= -CONTROL_THRESHOLD
+        return False
+
+    @property
+    def controlled(self):
+        """Контролирует ли клетку хоть какая-то фракция."""
+        return abs(self.net) >= CONTROL_THRESHOLD
+
+    @property
+    def contested(self):
+        """Влияют обе стороны, но перевес недостаточен для контроля."""
+        return self.black > 0 and self.white > 0 and not self.controlled
+
+    @property
+    def leader(self):
+        """Кто имеет перевес: 1, 2 или 0 при равенстве."""
+        net = self.net
+        if net > 0:
+            return BLACK
+        if net < 0:
+            return WHITE
+        return 0
+
+    def __eq__(self, other):
+        if not isinstance(other, Influence):
+            return NotImplemented
+        return self.black == other.black and self.white == other.white
+
+    def __repr__(self):
+        return 'Influence(black=%d, white=%d, net=%+d)' % (
+            self.black, self.white, self.net)
+
+
+EMPTY = Influence()
+
+
+def influence_map(tiles, cols, rows):
+    """Считает влияние на все клетки карты.
+
+    tiles — отображение (col, row) -> владелец для занятых клеток. Принимаем
+    именно его, а не TileMap: так функцию можно проверять на обычном словаре
+    и переиспользовать в правилах без лишних связей.
+    """
+    result = {}
+    for (col, row), owner in tiles.items():
+        if owner not in (BLACK, WHITE):
+            continue
+        for cell in neighbors(col, row):
+            if not (0 <= cell[0] < cols and 0 <= cell[1] < rows):
+                continue
+            current = result.get(cell)
+            if current is None:
+                current = Influence()
+                result[cell] = current
+            if owner == BLACK:
+                current.black += 1
+            else:
+                current.white += 1
+    return result
+
+
+def influence_at(influence, cell):
+    """Влияние на клетку или пустое значение, если на неё никто не влияет."""
+    return influence.get(cell, EMPTY)

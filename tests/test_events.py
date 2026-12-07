@@ -209,6 +209,51 @@ def main():
     click(game, buttons['Витрина'].rect.center)
     check('кнопка витрины закрывает её', not game.showcase.visible)
 
+    # --- переключатели вариантов влияния ---
+    zone_buttons = {button.label: button for button in game.hud.buttons
+                    if isinstance(button.action, tuple)
+                    and button.action[0] == 'zone'}
+    check('в панели пять вариантов влияния', len(zone_buttons) == 5,
+          'найдено %d' % len(zone_buttons))
+
+    for label in ('B', 'A', 'D', '—', 'C'):
+        click(game, zone_buttons[label].rect.center)
+        active = [b.label for b in zone_buttons.values() if b.active]
+        check('вариант %s включён' % label,
+              active == [label],
+              'активны: %s' % active)
+
+    # Выключенная подсветка не рисует зон, но карта остаётся рабочей.
+    game.renderer.draw()
+    check('с выключенной подсветкой кадр собирается', True)
+    click(game, zone_buttons['B'].rect.center)
+
+    # --- подсказка влияния при наведении ---
+    game.change_size('S')
+    game.tilemap.clear()
+    game.refresh_influence()
+    from hexawar.core.hexgrid import neighbors as hex_neighbors
+    for cell in hex_neighbors(3, 3):
+        game._apply_paint(cell[0], cell[1], owner=1)
+    cx, cy = game.mapview.screen_center(3, 3)
+    move(game, (int(cx), int(cy)))
+    check('подсказка показывает влияние',
+          'чёрные' in game.hud.hint and 'контроль' in game.hud.hint,
+          'подсказка: %r' % game.hud.hint)
+
+    # На занятой клетке подсказка тоже работает.
+    occupied = hex_neighbors(3, 3)[0]
+    cx, cy = game.mapview.screen_center(*occupied)
+    move(game, (int(cx), int(cy)))
+    check('подсказка работает и на занятой клетке',
+          'чёрные' in game.hud.hint,
+          'подсказка: %r' % game.hud.hint)
+
+    # Уход мыши на панель убирает подсказку.
+    move(game, (700, 20))
+    check('на панели подсказка очищается', game.hud.hint == '',
+          'подсказка: %r' % game.hud.hint)
+
     # --- клик по пустому месту панели не красит карту ---
     game.tilemap.clear()
     click(game, (1350, 60))

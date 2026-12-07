@@ -22,12 +22,13 @@
 Каждый спрайт рисуется один раз и дальше только блитится. Отрисовка блитом
 дешевле, чем polygon + линии, поэтому визуальные эффекты не замедляют кадр.
 """
-from math import sqrt
+from math import cos, pi, sin, sqrt
 
 import pygame as pg
 from pygame import gfxdraw
 
 from config import map_config, volume
+from hexawar.core.color import mix
 from hexawar.core.hexshape import hexagon_points
 from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_OVERLAP,
                               SEAM_WIDTH, SPRITE_PAD)
@@ -35,6 +36,14 @@ from hexawar.theme import theme
 
 # Направление на источник света для фаски. Свет падает сверху-слева.
 LIGHT_X, LIGHT_Y = -0.42, -0.91
+
+# Цвета зон влияния. Стороны различаются только яркостью: чёрная уводит
+# клетку в тень, белая — к свету. Акценты нужны для маркеров силы; они
+# контрастнее заливки, но не такие яркие, чтобы перетягивать внимание.
+ZONE_TINT_BLACK = (20, 24, 34)
+ZONE_TINT_WHITE = (243, 246, 251)
+ZONE_ACCENT_BLACK = (128, 196, 255)
+ZONE_ACCENT_WHITE = (255, 186, 120)
 
 
 def _int_points(points):
@@ -151,6 +160,77 @@ def make_hex_sprite(radius, fill, seam, scale=1.0, pad=SPRITE_PAD,
     return layer.convert_alpha()
 
 
+def _zone_fill(net):
+    """Цвет заливки пустой клетки по перевесу.
+
+    Светлое пятно у чёрных, тёмное у белых: стороны у нас чёрная и белая,
+    поэтому различать их можно только яркостью. Насыщенность растёт с силой,
+    но слабее, чем линейно: разница между 1 и 2 видна, между 5 и 6 — уже нет,
+    и это нормально, потому что там обе уже глубоко в контроле.
+    """
+    if net > 0:
+        strength = min(1.0, net / 6.0)
+        return mix(theme['empty_fill'], ZONE_TINT_BLACK, 0.16 + 0.52 * strength)
+    strength = min(1.0, -net / 6.0)
+    return mix(theme['empty_fill'], ZONE_TINT_WHITE, 0.16 + 0.52 * strength)
+
+
+def _zone_markers(layer, cx, cy, radius, scale, net, style):
+    """Маркеры силы внутри спрайта: точки или шкала у кромки."""
+    count = min(6, abs(net))
+    color = ZONE_ACCENT_BLACK if net > 0 else ZONE_ACCENT_WHITE
+
+    if style == 'fill+dots':
+        marker_radius = radius * scale * 0.32
+        dot = max(2, int(round(2.6 * scale)))
+        for index in range(count):
+            if count == 1:
+                px, py = cx, cy
+            else:
+                angle = 2 * pi * index / count - pi / 2
+                px = cx + marker_radius * cos(angle)
+                py = cy + marker_radius * sin(angle)
+            pg.draw.circle(layer, color, (int(px), int(py)), dot)
+        return
+
+    if style == 'fill+bars':
+        unit = max(2, int(round(3 * scale)))
+        gap = max(1, int(round(1.6 * scale)))
+        height = max(2, int(round(3.4 * scale)))
+        total = count * unit + (count - 1) * gap
+        start = cx - total / 2
+        top = cy + radius * scale * 0.42
+        for index in range(count):
+            pg.draw.rect(layer, color,
+                         (int(start + index * (unit + gap)), int(top),
+                          unit, height))
+
+
+def make_zone_sprite(radius, net, style, scale=1.0, pad=SPRITE_PAD):
+    """Пустая клетка под влиянием: заливка силой и маркеры.
+
+    Размер и геометрия те же, что у обычного гекса, поэтому спрайт ложится
+    ровно в сетку и не спорит со швами.
+    """
+    size = int(2 * (radius * scale + pad))
+    cx = cy = size / 2
+    layer = pg.Surface((size, size), pg.SRCALPHA)
+
+    grow = (radius * scale + SEAM_OVERLAP) / (radius * scale)
+    shell = hexagon_points(cx, cy, radius, scale * grow)
+    gfxdraw.filled_polygon(layer, _int_points(shell), (*theme.seam, 255))
+    gfxdraw.aapolygon(layer, _int_points(shell), (*theme.seam, 255))
+
+    inset = SEAM_WIDTH * scale / 2
+    inner_scale = scale * (radius * scale - inset) / (radius * scale)
+    body = _int_points(hexagon_points(cx, cy, radius, inner_scale))
+    gfxdraw.filled_polygon(layer, body, (*_zone_fill(net), 255))
+    gfxdraw.aapolygon(layer, body, (*_zone_fill(net), 255))
+
+    _zone_markers(layer, cx, cy, radius, inner_scale, net, style)
+    return layer.convert_alpha()
+
+
 class SpriteCache:
     """Кэширует спрайты по (владелец, состояние, масштаб, тема, объём).
 
@@ -171,6 +251,7 @@ class SpriteCache:
 
     def __init__(self):
         self._cache = {}
+        self._zone_cache = {}
 
     @staticmethod
     def quantize(scale):
@@ -181,6 +262,32 @@ class SpriteCache:
 
     def clear(self):
         self._cache = {}
+        self._zone_cache = {}
+
+    def zone_sprite(self, net, style, scale=1.0):
+        """Спрайт пустой клетки с влиянием.
+
+        net — перевес (положительный у чёрных), style — вариант визуала.
+        Заливка и маркеры силы зависят только от net и зума, поэтому их
+        можно запечь в спрайт и дальше только блитить. Это принципиально:
+        рисовать маркеры полигонами каждый кадр стоило около 9 мс на экран.
+        """
+        if style == 'off' or not net:
+            return self.hex_sprite(0, scale=scale)
+        # Варианты A и C рисуют одинаковую заливку: разница между ними только
+        # в границе контроля, которую рисует mapview. Спрайт у них общий,
+        # поэтому ключ кэша приводим к одному виду.
+        if style in ('fill', 'fill-outline'):
+            style = 'fill'
+        quantized = self.quantize(scale)
+        key = (style, net, quantized)
+        cached = self._zone_cache.get(key)
+        if cached is not None:
+            return cached
+        sprite = make_zone_sprite(map_config.radius, net, style,
+                                  scale=quantized)
+        self._zone_cache[key] = sprite
+        return sprite
 
     def hex_sprite(self, owner, scale=1.0, hover=False):
         """Спрайт гекса.

@@ -85,6 +85,50 @@ class ZoneSpriteTest(unittest.TestCase):
                            'зоны слишком похожи: %s и %s (разница %d)'
                            % (black, white, difference))
 
+    def test_fill_contrast_is_noticeable(self):
+        """Заливка отличается от пустой клетки заметно, а не на 20 единиц.
+
+        Первая версия сдвигала цвет всего на 18-36 единиц яркости, и зоны
+        визуально не отличались от обычного поля. Порог 40 — нижняя граница
+        того, что читается на фоне шума и градиента.
+        """
+        from hexawar.theme import DARK
+
+        empty = DARK['empty_fill']
+
+        def centre(net):
+            sprite = cache.zone_sprite(net, 'fill')
+            width, height = sprite.get_size()
+            return sprite.get_at((width // 2, height // 2))[:3]
+
+        # Считаем полную разницу RGB, а не только яркость: у чёрной зоны
+        # контраст создаётся в первую очередь оттенком, а не светлотой.
+        # Пороги разные: у чёрной зоны контраст держится на оттенке (синий
+        # против серого) и по сумме RGB он скромнее, чем у светлой янтарной.
+        for net, side, minimum in ((6, 'чёрных', 118), (-6, 'белых', 240)):
+            difference = sum(abs(a - b) for a, b in zip(centre(net), empty))
+            self.assertGreater(difference, minimum,
+                               'зона %s почти не отличается от пустой клетки: '
+                               '%s против %s (разница %d)'
+                               % (side, centre(net), empty, difference))
+
+    def test_markers_contrast_with_their_own_fill(self):
+        """Маркеры контрастны своей заливке, а не заливке «в среднем».
+
+        На светлой янтарной зоне светлые точки не видны совсем — именно так
+        и было. Проверяем разницу для обеих сторон.
+        """
+        from hexawar.view.sprites import (ZONE_ACCENT_BLACK,
+                                          ZONE_ACCENT_WHITE, _zone_fill)
+
+        for net, accent in ((6, ZONE_ACCENT_BLACK), (-6, ZONE_ACCENT_WHITE)):
+            fill = _zone_fill(net)
+            difference = sum(abs(a - b) for a, b in zip(accent, fill))
+            self.assertGreater(difference, 250,
+                               'маркеры при net %+d сливаются с заливкой: '
+                               '%s на %s (разница %d)'
+                               % (net, accent, fill, difference))
+
     def test_zones_differ_by_hue_not_only_brightness(self):
         """Стороны различаются оттенком, иначе одна из них сливается с фоном.
 

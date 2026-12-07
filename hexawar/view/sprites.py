@@ -44,10 +44,14 @@ LIGHT_X, LIGHT_Y = -0.42, -0.91
 # стороны различаются ещё и оттенком — холодный синий у чёрных, тёплый
 # янтарный у белых. Это читается мгновенно и не спорит с самими гексами,
 # которые остаются чисто чёрными и белыми.
-ZONE_TINT_BLACK = (18, 32, 86)
-ZONE_TINT_WHITE = (252, 232, 196)
-ZONE_ACCENT_BLACK = (128, 196, 255)
-ZONE_ACCENT_WHITE = (255, 186, 120)
+ZONE_TINT_BLACK = (22, 46, 140)
+ZONE_TINT_WHITE = (255, 208, 120)
+
+# Маркеры силы берутся контрастными к СВОЕЙ заливке, а не к заливке вообще:
+# на светлой янтарной зоне светлые точки не видны совсем. Поэтому у чёрных
+# маркеры светлые, у белых — тёмные.
+ZONE_ACCENT_BLACK = (205, 232, 255)
+ZONE_ACCENT_WHITE = (100, 62, 16)
 
 
 def _int_points(points):
@@ -172,11 +176,14 @@ def _zone_fill(net):
     но слабее, чем линейно: разница между 1 и 2 видна, между 5 и 6 — уже нет,
     и это нормально, потому что там обе уже глубоко в контроле.
     """
+    # Насыщенность подобрана по замеру: сдвиг меньше ~40 единиц яркости на
+    # фоне шума и градиента не читается вовсе. Первая версия давала 18-36 —
+    # именно поэтому «ничего не менялось» на глаз.
     if net > 0:
         strength = min(1.0, net / 6.0)
-        return mix(theme['empty_fill'], ZONE_TINT_BLACK, 0.16 + 0.52 * strength)
+        return mix(theme['empty_fill'], ZONE_TINT_BLACK, 0.34 + 0.58 * strength)
     strength = min(1.0, -net / 6.0)
-    return mix(theme['empty_fill'], ZONE_TINT_WHITE, 0.16 + 0.52 * strength)
+    return mix(theme['empty_fill'], ZONE_TINT_WHITE, 0.34 + 0.58 * strength)
 
 
 def _zone_markers(layer, cx, cy, radius, scale, net, style):
@@ -185,8 +192,8 @@ def _zone_markers(layer, cx, cy, radius, scale, net, style):
     color = ZONE_ACCENT_BLACK if net > 0 else ZONE_ACCENT_WHITE
 
     if style == 'fill+dots':
-        marker_radius = radius * scale * 0.32
-        dot = max(2, int(round(2.6 * scale)))
+        marker_radius = radius * scale * 0.31
+        dot = max(3, int(round(3.0 * scale)))
         for index in range(count):
             if count == 1:
                 px, py = cx, cy

@@ -135,7 +135,7 @@ def main():
     game = Game(sc)
 
     # --- размеры карт ---
-    for size, expected in (('S', (9, 8)), ('M', (20, 16)), ('L', (34, 26))):
+    for size, expected in (('S', (9, 8)), ('M', (15, 14)), ('L', (21, 20))):
         game.change_size(size)
         check('размер %s' % size,
               (game.tilemap.cols, game.tilemap.rows) == expected,

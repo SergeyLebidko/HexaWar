@@ -106,17 +106,32 @@ def main():
     check('правая кнопка стирает', game.tilemap.tile(6, 4).owner == 0)
 
     # --- перетаскивание средней кнопкой ---
+    # На средней карте прокрутка есть только по вертикали: по ширине она
+    # влезает в окно целиком, и камера справедливо держит её по центру.
     game.change_size('M')
     game.renderer.draw()
     game.handle_event(pg.event.Event(
         pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
     before = (game.camera.center_x, game.camera.center_y)
-    move(game, (600, 500), rel=(-100, 0), buttons=(0, 1, 0))
+    move(game, (700, 400), rel=(0, -100), buttons=(0, 1, 0))
     after = (game.camera.center_x, game.camera.center_y)
     game.handle_event(pg.event.Event(
-        pg.MOUSEBUTTONUP, pos=(600, 500), button=2))
+        pg.MOUSEBUTTONUP, pos=(700, 400), button=2))
     check('средняя кнопка прокручивает карту', after != before,
           '%s -> %s' % (before, after))
+
+    # Большая карта прокручивается и по горизонтали: проверяем именно ось X.
+    game.change_size('L')
+    game.renderer.draw()
+    game.handle_event(pg.event.Event(
+        pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
+    before_x = game.camera.center_x
+    move(game, (600, 500), rel=(-100, 0), buttons=(0, 1, 0))
+    after_x = game.camera.center_x
+    game.handle_event(pg.event.Event(
+        pg.MOUSEBUTTONUP, pos=(600, 500), button=2))
+    check('большая карта прокручивается по горизонтали', after_x != before_x,
+          '%s -> %s' % (before_x, after_x))
 
     # --- колесо меняет масштаб ---
     game.change_size('M')
@@ -129,9 +144,9 @@ def main():
 
     # --- все кнопки панели ---
     click(game, (40 + 36 + 6, 33))  # M
-    check('кнопка M меняет размер', game.tilemap.cols == 20)
+    check('кнопка M меняет размер', game.tilemap.cols == 15)
     click(game, (40 + 36 + 6 + 36 + 6, 33))  # L
-    check('кнопка L меняет размер', game.tilemap.cols == 34)
+    check('кнопка L меняет размер', game.tilemap.cols == 21)
 
     from hexawar.theme import theme
     theme_before = theme.name
@@ -174,7 +189,7 @@ def main():
     key(game, pg.K_F5)
     check('F5 даёт маленькую карту', game.tilemap.cols == 9)
     key(game, pg.K_F7)
-    check('F7 даёт большую карту', game.tilemap.cols == 34)
+    check('F7 даёт большую карту', game.tilemap.cols == 21)
 
     theme_before = theme.name
     key(game, pg.K_t)

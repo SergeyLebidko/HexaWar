@@ -202,6 +202,10 @@ def main():
 
     click(game, buttons['Сброс'].rect.center)
     check('кнопка сброса очищает карту', game.tilemap.counts()[1] == 0)
+    # Влияние обязано пересчитаться вместе с гексами: иначе поле покажет
+    # контроль над пустотой — это была реальная регрессия.
+    check('сброс очищает и влияние', not game.mapview.zones,
+          'осталось зон: %d' % len(game.mapview.zones))
 
     click(game, buttons['Витрина'].rect.center)
     check('кнопка витрины открывает её', game.showcase.visible)

@@ -72,14 +72,37 @@ class ZoneSpriteTest(unittest.TestCase):
                         'сильное влияние должно давать более тёмную заливку')
 
     def test_black_and_white_zones_differ(self):
-        """Влияние чёрных и белых различается по яркости."""
+        """Зоны сторон различаются заметно, а не на пару единиц."""
         def centre_color(net):
             sprite = cache.zone_sprite(net, 'fill')
             width, height = sprite.get_size()
             return sprite.get_at((width // 2, height // 2))[:3]
 
-        self.assertLess(sum(centre_color(3)) / 3, sum(centre_color(-3)) / 3,
-                        'зона чёрных должна быть темнее зоны белых')
+        black = centre_color(3)
+        white = centre_color(-3)
+        difference = sum(abs(a - b) for a, b in zip(black, white))
+        self.assertGreater(difference, 120,
+                           'зоны слишком похожи: %s и %s (разница %d)'
+                           % (black, white, difference))
+
+    def test_zones_differ_by_hue_not_only_brightness(self):
+        """Стороны различаются оттенком, иначе одна из них сливается с фоном.
+
+        Чисто яркостная шкала упирается: чёрная зона темнее фона уже не
+        станет, а белая выцветает. Поэтому у чёрных синий оттенок, у белых
+        тёплый янтарный.
+        """
+        def centre_color(net):
+            sprite = cache.zone_sprite(net, 'fill')
+            width, height = sprite.get_size()
+            return sprite.get_at((width // 2, height // 2))[:3]
+
+        black = centre_color(6)
+        white = centre_color(-6)
+        self.assertGreater(black[2] - black[0], 20,
+                           'у зоны чёрных нет холодного оттенка: %s' % (black,))
+        self.assertGreater(white[0] - white[2], 15,
+                           'у зоны белых нет тёплого оттенка: %s' % (white,))
 
     def test_dots_style_adds_markers(self):
         """Вариант с точками добавляет больше цветов, чем чистая заливка."""

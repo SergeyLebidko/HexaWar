@@ -261,7 +261,9 @@ class Game:
             self.demo_split()
         elif action == 'clear':
             self.tilemap.clear()
-            self.mapview.invalidate_all()
+            # Влияние пересчитывается обязательно: иначе зоны останутся от
+            # прежней расстановки, и поле покажет контроль над пустотой.
+            self.refresh_influence()
             self._sync_stats()
         elif isinstance(action, tuple) and action[0] == 'zone':
             self.set_zone_style(action[1])

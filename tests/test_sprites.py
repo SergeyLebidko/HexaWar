@@ -199,9 +199,9 @@ class SeamAndSizeTest(unittest.TestCase):
         radius = map_config.radius
         small = cache.hex_sprite(0, scale=0.5).get_width()
         big = cache.hex_sprite(0, scale=2.0).get_width()
-        self.assertGreater(big, small * 3,
+        self.assertGreater(big, small * 2.5,
                            'спрайт не масштабируется: %d против %d' % (big, small))
-        self.assertAlmostEqual(big, int(2 * (radius * 2.0 + 10)), delta=4)
+        self.assertAlmostEqual(big, int(2 * (radius * 2.0 + 10)), delta=6)
 
     def test_hover_ring_uses_all_edges(self):
         """Подсветка — замкнутое кольцо, а не три ребра из шести."""

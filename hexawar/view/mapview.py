@@ -8,9 +8,13 @@
 текущему масштабу. Так как зум у камеры квантован, кэш всегда попадает, а
 соседние гексы не расходятся на доли пикселя.
 
-Порядок отрисовки: сначала пустые клетки с зонами влияния, потом гексы
-игроков, потом граница контроля. Граница идёт последней, иначе соседние
-гексы перекрыли бы её своими гранями.
+Прорисовка идёт в два прохода. Первый — сами клетки: пустые и гексы
+игроков. Второй — маркеры влияния поверх них. Так маркеры видны и на
+пустых клетках, и на гексах: раньше у зон была своя заливка, и влияние на
+гексе показать было нечем.
+
+Клетка под курсором отличается только рамкой: маркеры и заливка остаются
+прежними, поэтому подсветка не стирает информацию о влиянии.
 """
 import pygame as pg
 
@@ -28,14 +32,6 @@ class MapView(Layer):
         self.camera = camera
         self.hover = None
         self.zones = {}
-        self.zone_style = 'fill+dots'
-
-    def set_zone_style(self, style):
-        """Меняет вариант отрисовки влияния и просит перерисовать карту."""
-        if style == self.zone_style:
-            return
-        self.zone_style = style
-        self.invalidate_all()
 
     def set_zones(self, zones):
         """Принимает рассчитанное влияние и перерисовывает карту."""
@@ -98,7 +94,7 @@ class MapView(Layer):
             for col in range(first_col, last_col + 1):
                 if self.hover == (col, row):
                     # Подсвеченную клетку рисуем последней: соседние гексы
-                    # наезжают на неё своей тенью и срезают кольцо.
+                    # наезжают на неё и срезают рамку.
                     hover_tile = tiles[col]
                     continue
                 self._draw_tile(tiles[col], rect, options)
@@ -106,32 +102,32 @@ class MapView(Layer):
         if hover_tile is not None:
             self._draw_tile(hover_tile, rect, options, hover=True)
 
-        # Граница контроля — поверх гексов: иначе соседние спрайты срежут её
-        # своими гранями и от линии останутся обрывки. Вариант C рисуется
-        # без границы: он показывает только заливку.
-        if self.zone_style in ('fill-outline', 'fill+dots', 'fill+bars'):
-            influence_view.draw_control_outline(
-                self.surface, self, rect, first_col, last_col,
-                first_row, last_row)
+        # Второй проход: маркеры влияния поверх всех клеток. Отдельным
+        # проходом, потому что иначе соседний гекс перекрыл бы маркеры
+        # своей заливкой.
+        for row, tiles in tilemap.iter_rows(first_row, last_row):
+            for col in range(first_col, last_col + 1):
+                self._draw_markers(tiles[col], rect)
 
     def _draw_tile(self, tile, rect, options, hover=False):
-        if tile.owner:
-            sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
-        elif hover:
-            # Пустая клетка под курсором остаётся с кольцом, но сохраняет
-            # заливку зоны: иначе подсветка «съедала» бы влияние.
-            sprite = cache.hex_sprite(0, hover=True, **options)
-        else:
-            net = influence_view.net_at(self.zones, tile.col, tile.row)
-            sprite = cache.zone_sprite(net, self.zone_style,
-                                       scale=self.camera.zoom)
+        sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
         x, y = self.screen_center(tile.col, tile.row)
-        # Выравнивание в целые пиксели: иначе у соседних гексов появляются
-        # разные зазоры из-за округления.
         left = int(x - sprite.get_width() / 2)
         top = int(y - sprite.get_height() / 2)
-        area = pg.Rect(left, top, *sprite.get_size())
-        if not rect.colliderect(area):
+        if not rect.colliderect(pg.Rect(left, top, *sprite.get_size())):
+            return
+        self.surface.blit(sprite, (left, top))
+
+    def _draw_markers(self, tile, rect):
+        """Маркеры влияния: точки силы или звезда контроля."""
+        net = influence_view.net_at(self.zones, tile.col, tile.row)
+        if not net:
+            return
+        sprite = cache.zone_sprite(net, tile.owner, scale=self.camera.zoom)
+        x, y = self.screen_center(tile.col, tile.row)
+        left = int(x - sprite.get_width() / 2)
+        top = int(y - sprite.get_height() / 2)
+        if not rect.colliderect(pg.Rect(left, top, *sprite.get_size())):
             return
         self.surface.blit(sprite, (left, top))
 

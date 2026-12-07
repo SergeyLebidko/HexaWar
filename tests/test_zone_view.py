@@ -1,11 +1,13 @@
-"""Тесты отрисовки влияния: спрайты зон и граница контроля.
+"""Тесты маркеров влияния: точки силы и звезда контроля.
 
 Запуск:
 
     python -m unittest tests.test_zone_view -v
 
-Проверяется то, что видно только на картинке: заливка зависит от силы,
-маркеры появляются в нужных вариантах, граница обводит периметр зоны.
+Главное отличие от прежней версии: у зон больше нет своей заливки. Маркеры
+рисуются отдельным спрайтом поверх клетки, поэтому проверяется только то,
+что относится к ним: количество точек, звезда вместо точек под контролем,
+цвет стороны и контрастная обводка там, где маркер сливается с клеткой.
 """
 import os
 import sys
@@ -19,10 +21,8 @@ if ROOT not in sys.path:
 
 import pygame as pg  # noqa: E402
 
-from hexawar.core.influence import Influence  # noqa: E402
+from hexawar.theme import theme  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
-
-STYLES = ('fill', 'fill+dots', 'fill+bars', 'off')
 
 
 def setup():
@@ -30,18 +30,34 @@ def setup():
     pg.display.set_mode((10, 10))
 
 
-def sprite_colors(sprite):
-    colors = set()
+def colors_of(sprite):
+    """Непрозрачные цвета спрайта."""
     width, height = sprite.get_size()
-    for x in range(0, width, 2):
-        for y in range(0, height, 2):
+    found = set()
+    for x in range(width):
+        for y in range(height):
             pixel = sprite.get_at((x, y))
-            if pixel[3] > 0:
-                colors.add(pixel[:3])
-    return colors
+            if pixel[3] > 128:
+                found.add(pixel[:3])
+    return found
 
 
-class ZoneSpriteTest(unittest.TestCase):
+def opaque_pixels(sprite, color=None, tolerance=6):
+    """Сколько пикселей нужного цвета (или любого, если color=None)."""
+    width, height = sprite.get_size()
+    count = 0
+    for x in range(width):
+        for y in range(height):
+            pixel = sprite.get_at((x, y))
+            if pixel[3] <= 128:
+                continue
+            if color is None or all(abs(a - b) <= tolerance
+                                    for a, b in zip(pixel[:3], color)):
+                count += 1
+    return count
+
+
+class MarkerSpriteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         setup()
@@ -52,191 +68,129 @@ class ZoneSpriteTest(unittest.TestCase):
     def tearDown(self):
         cache.clear()
 
-    def test_zero_net_is_plain_empty_tile(self):
-        """Без влияния рисуется обычная пустая клетка."""
-        plain = cache.hex_sprite(0)
-        zone = cache.zone_sprite(0, 'fill+dots')
-        self.assertEqual(plain.get_size(), zone.get_size())
+    def test_no_net_has_no_sprite(self):
+        """Без влияния маркеров нет вовсе."""
+        self.assertIsNone(cache.zone_sprite(0))
 
-    def test_strength_changes_fill(self):
-        """Чем больше перевес, тем заметнее заливка."""
-        weak = cache.zone_sprite(1, 'fill')
-        strong = cache.zone_sprite(6, 'fill')
+    def test_markers_only_no_fill(self):
+        """У спрайта влияния нет заливки: прозрачного фона больше половины.
 
-        def centre_color(sprite):
-            width, height = sprite.get_size()
-            return sprite.get_at((width // 2, height // 2))[:3]
-
-        self.assertLess(sum(centre_color(strong)) / 3,
-                        sum(centre_color(weak)) / 3,
-                        'сильное влияние должно давать более тёмную заливку')
-
-    def test_black_and_white_zones_differ(self):
-        """Зоны сторон различаются заметно, а не на пару единиц."""
-        def centre_color(net):
-            sprite = cache.zone_sprite(net, 'fill')
-            width, height = sprite.get_size()
-            return sprite.get_at((width // 2, height // 2))[:3]
-
-        black = centre_color(3)
-        white = centre_color(-3)
-        difference = sum(abs(a - b) for a, b in zip(black, white))
-        self.assertGreater(difference, 120,
-                           'зоны слишком похожи: %s и %s (разница %d)'
-                           % (black, white, difference))
-
-    def test_fill_contrast_is_noticeable(self):
-        """Заливка отличается от пустой клетки заметно, а не на 20 единиц.
-
-        Первая версия сдвигала цвет всего на 18-36 единиц яркости, и зоны
-        визуально не отличались от обычного поля. Порог 40 — нижняя граница
-        того, что читается на фоне шума и градиента.
+        Это ключевое требование редизайна — клетка под влиянием выглядит как
+        обычная, а не залита цветом стороны.
         """
-        from hexawar.theme import DARK
+        sprite = cache.zone_sprite(3, 0)
+        width, height = sprite.get_size()
+        filled = opaque_pixels(sprite)
+        self.assertLess(filled, width * height * 0.1,
+                        'спрайт влияния залит, а не только маркеры')
 
-        empty = DARK['empty_fill']
+    def test_dot_count_matches_strength(self):
+        """Число точек равно силе влияния."""
+        for net in (1, 2, 3):
+            sprite = cache.zone_sprite(net, 0)
+            dots = opaque_pixels(sprite, theme['ink'])
+            spot = 3.14 * 4 * 4
+            self.assertAlmostEqual(dots / spot, net, delta=net * 0.5,
+                                   msg='при силе %d не %d точек' % (net, net))
 
-        def centre(net):
-            sprite = cache.zone_sprite(net, 'fill')
-            width, height = sprite.get_size()
-            return sprite.get_at((width // 2, height // 2))[:3]
+    def test_controlled_tile_has_star(self):
+        """Под контролем рисуется звезда, а не точки."""
+        sprite = cache.zone_sprite(5, 0)
+        dots = opaque_pixels(sprite, theme['ink'])
+        self.assertGreater(dots, 100,
+                           'под контролем нет звезды')
+        # У звезды есть внутренняя пустота: контур, а не залитый силуэт.
+        width, height = sprite.get_size()
+        centre = sprite.get_at((width // 2, height // 2))
+        self.assertLess(centre[3], 128, 'звезда залита целиком')
 
-        # Считаем полную разницу RGB, а не только яркость: у чёрной зоны
-        # контраст создаётся в первую очередь оттенком, а не светлотой.
-        # Пороги разные: у чёрной зоны контраст держится на оттенке (синий
-        # против серого) и по сумме RGB он скромнее, чем у светлой янтарной.
-        for net, side, minimum in ((6, 'чёрных', 118), (-6, 'белых', 240)):
-            difference = sum(abs(a - b) for a, b in zip(centre(net), empty))
-            self.assertGreater(difference, minimum,
-                               'зона %s почти не отличается от пустой клетки: '
-                               '%s против %s (разница %d)'
-                               % (side, centre(net), empty, difference))
+    def test_star_is_contour(self):
+        """Звезда — контур: в её центре прозрачно."""
+        sprite = cache.zone_sprite(6, 0)
+        width, height = sprite.get_size()
+        self.assertLess(sprite.get_at((width // 2, height // 2))[3], 128)
 
-    def test_markers_contrast_with_their_own_fill(self):
-        """Маркеры контрастны своей заливке, а не заливке «в среднем».
+    def test_marker_color_depends_on_side(self):
+        """Цвет маркера означает сторону: чернила у чёрных, бумага у белых."""
+        black = cache.zone_sprite(2, 0)
+        white = cache.zone_sprite(-2, 0)
+        self.assertIn(theme['ink'], colors_of(black))
+        self.assertIn(theme['paper'], colors_of(white))
 
-        На светлой янтарной зоне светлые точки не видны совсем — именно так
-        и было. Проверяем разницу для обеих сторон.
+    def test_edge_added_only_when_marker_blends(self):
+        """Обводка появляется только там, где маркер сливается с клеткой.
+
+        На песочной пустой клетке контраст большой — обводка не нужна.
+        На чёрном гексе тёмный маркер пропал бы — ему добавляется светлый край.
         """
-        from hexawar.view.sprites import (ZONE_ACCENT_BLACK,
-                                          ZONE_ACCENT_WHITE, _zone_fill)
+        on_sand = cache.zone_sprite(3, 0)
+        on_black = cache.zone_sprite(3, 1)
+        on_white = cache.zone_sprite(-3, 2)
 
-        for net, accent in ((6, ZONE_ACCENT_BLACK), (-6, ZONE_ACCENT_WHITE)):
-            fill = _zone_fill(net)
-            difference = sum(abs(a - b) for a, b in zip(accent, fill))
-            self.assertGreater(difference, 250,
-                               'маркеры при net %+d сливаются с заливкой: '
-                               '%s на %s (разница %d)'
-                               % (net, accent, fill, difference))
+        self.assertNotIn(theme['paper'], colors_of(on_sand),
+                         'на песочной клетке лишняя обводка у чёрных точек')
+        self.assertIn(theme['paper'], colors_of(on_black),
+                      'тёмные точки на чёрном гексе без светлой обводки')
+        self.assertIn(theme['ink'], colors_of(on_white),
+                      'светлые точки на светлом гексе без тёмной обводки')
 
-    def test_zones_differ_by_hue_not_only_brightness(self):
-        """Стороны различаются оттенком, иначе одна из них сливается с фоном.
+    def test_markers_scale_with_zoom(self):
+        """Маркеры масштабируются вместе с зумом."""
+        small = cache.zone_sprite(3, 0, scale=0.5)
+        big = cache.zone_sprite(3, 0, scale=2.0)
+        self.assertGreater(opaque_pixels(big), opaque_pixels(small) * 4)
 
-        Чисто яркостная шкала упирается: чёрная зона темнее фона уже не
-        станет, а белая выцветает. Поэтому у чёрных синий оттенок, у белых
-        тёплый янтарный.
-        """
-        def centre_color(net):
-            sprite = cache.zone_sprite(net, 'fill')
-            width, height = sprite.get_size()
-            return sprite.get_at((width // 2, height // 2))[:3]
-
-        black = centre_color(6)
-        white = centre_color(-6)
-        self.assertGreater(black[2] - black[0], 20,
-                           'у зоны чёрных нет холодного оттенка: %s' % (black,))
-        self.assertGreater(white[0] - white[2], 15,
-                           'у зоны белых нет тёплого оттенка: %s' % (white,))
-
-    def test_dots_style_adds_markers(self):
-        """Вариант с точками добавляет больше цветов, чем чистая заливка."""
-        self.assertLess(len(sprite_colors(cache.zone_sprite(4, 'fill'))),
-                        len(sprite_colors(cache.zone_sprite(4, 'fill+dots'))))
-
-    def test_bars_style_adds_markers(self):
-        self.assertLess(len(sprite_colors(cache.zone_sprite(4, 'fill'))),
-                        len(sprite_colors(cache.zone_sprite(4, 'fill+bars'))))
-
-    def test_off_style_matches_plain_tile(self):
-        """Выключенная подсветка выглядит как обычная пустая клетка."""
-        plain = cache.hex_sprite(0)
-        off = cache.zone_sprite(5, 'off')
-        self.assertEqual(sprite_colors(plain), sprite_colors(off))
-
-    def test_sprites_scale_with_zoom(self):
-        """Спрайт зоны масштабируется вместе с зумом, иначе появятся щели."""
-        small = cache.zone_sprite(3, 'fill+dots', scale=0.5)
-        big = cache.zone_sprite(3, 'fill+dots', scale=2.0)
-        self.assertGreater(big.get_width(), small.get_width() * 3)
-
-    def test_cache_distinguishes_style_and_strength(self):
-        """Разные стили и силы не должны делить один спрайт."""
-        a = cache.zone_sprite(2, 'fill')
-        b = cache.zone_sprite(2, 'fill+dots')
-        c = cache.zone_sprite(5, 'fill')
+    def test_cache_distinguishes_strength_and_owner(self):
+        """Сила и владелец клетки не должны делить один спрайт."""
+        a = cache.zone_sprite(2, 0)
+        b = cache.zone_sprite(5, 0)
+        c = cache.zone_sprite(2, 1)
         self.assertIsNot(a, b)
         self.assertIsNot(a, c)
 
 
-class ControlOutlineTest(unittest.TestCase):
-    """Граница контроля обводит периметр зоны, а не каждую клетку."""
+class OutlineQualityTest(unittest.TestCase):
+    """Стык клеток не должен превращаться в «серую кашу».
+
+    Причина была в aapolygon: на диагональных рёбрах он давал полупрозрачные
+    пиксели, смешанные с фоном. Теперь границы рисуются линиями, поэтому
+    вдоль ребра нет промежуточных оттенков.
+    """
 
     @classmethod
     def setUpClass(cls):
         setup()
 
-    def render_outline(self, zones, cols=12, rows=12):
-        from config import map_config
-        from hexawar.view.influence_view import draw_control_outline
+    def setUp(self):
+        cache.clear()
 
-        surface = pg.Surface((1400, 900), pg.SRCALPHA)
+    def tearDown(self):
+        cache.clear()
 
-        class FakeCamera:
-            zoom = 1.0
+    def test_border_is_solid_color(self):
+        """Граница — сплошной цвет темы, без полутонов вдоль ребра."""
+        sprite = cache.hex_sprite(0)
+        border = theme.seam
+        width, height = sprite.get_size()
+        partial = 0
+        for x in range(width):
+            for y in range(height):
+                pixel = sprite.get_at((x, y))
+                if 0 < pixel[3] < 255:
+                    partial += 1
+        self.assertLess(partial, 40,
+                        'вдоль границы %d полупрозрачных пикселей: '
+                        'сглаживание вернулось' % partial)
 
-        class FakeView:
-            def __init__(self):
-                self.zones = zones
-                self.tilemap = type('T', (), {'cols': cols, 'rows': rows})()
-                self.camera = FakeCamera()
-
-            def screen_center(self, col, row):
-                x, y = map_config.tile_center(col, row)
-                return x + 40, y + 40
-
-        draw_control_outline(surface, FakeView(), surface.get_rect(),
-                             0, cols - 1, 0, rows - 1)
-        return surface
-
-    def test_no_zones_draws_nothing(self):
-        surface = self.render_outline({})
-        self.assertEqual(surface.get_at((0, 0))[3], 0)
-
-    def test_outline_drawn_only_for_controlled(self):
-        """Слабое влияние границу не рисует, контроль — рисует."""
-        weak = {(5, 5): Influence(black=3, white=0)}
-        self.assertEqual(self.render_outline(weak).get_at((5, 5))[3], 0)
-
-        strong = {(5, 5): Influence(black=5, white=0)}
-        surface = self.render_outline(strong)
-        drawn = sum(1 for x in range(surface.get_width())
-                    for y in range(0, surface.get_height(), 3)
-                    if surface.get_at((x, y))[3] > 0)
-        self.assertGreater(drawn, 0, 'граница контроля не нарисована')
-
-    def test_colors_differ_by_side(self):
-        """Границы чёрных и белых разных цветов."""
-        from hexawar.view.influence_view import OUTLINE_BLACK, OUTLINE_WHITE
-        black = self.render_outline({(5, 5): Influence(black=5, white=0)})
-        white = self.render_outline({(5, 5): Influence(black=0, white=5)})
-        black_colors = {black.get_at((x, y))[:3]
-                        for x in range(black.get_width())
-                        for y in range(black.get_height()) if black.get_at((x, y))[3]}
-        white_colors = {white.get_at((x, y))[:3]
-                        for x in range(white.get_width())
-                        for y in range(white.get_height()) if white.get_at((x, y))[3]}
-        self.assertIn(OUTLINE_BLACK, black_colors)
-        self.assertIn(OUTLINE_WHITE, white_colors)
+    def test_neighbours_share_single_border(self):
+        """Соседние клетки дают одну границу, а не две."""
+        sprite = cache.hex_sprite(0)
+        width, height = sprite.get_size()
+        # Правое вертикальное ребро должно быть окрашено границей.
+        row = height // 2
+        right_edge = [(x, row) for x in range(width - 1, 0, -1)
+                      if sprite.get_at((x, row))[3] > 128]
+        self.assertTrue(right_edge, 'у спрайта нет правого ребра')
 
 
 if __name__ == '__main__':

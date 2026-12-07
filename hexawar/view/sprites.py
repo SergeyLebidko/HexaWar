@@ -1,69 +1,63 @@
-"""Кэш готовых спрайтов гексов.
+"""Кэш готовых спрайтов гексов и маркеров влияния.
 
-Гексы прилегают друг к другу вплотную, поэтому у спрайта нет ни тени, ни
-внешней обводки: и то и другое при такой раскладке залезало бы на соседа и
-давало грязные стыки. Вместо них спрайт строится как «оболочка»:
+Три решения, принятые по итогам перебора визуала:
 
-* силуэт цвета шва, выступающий за геометрическую границу на SEAM_OVERLAP —
-  это страховка от щели в один пиксель при округлении;
-* заливка внутри, отступившая от границы на половину толщины шва.
+* **Граница клетки — линия, а не «оболочка» из двух полигонов.** Раньше гекс
+  рисовался как силуэт шва с заливкой внутри, и внутренний контур шёл через
+  ``aapolygon``. На диагональных рёбрах сглаживание давало полупрозрачные
+  пиксели, они смешивались с фоном — и стык превращался в «серую кашу»
+  (вертикальные рёбра при этом оставались чистыми, потому что совпадали с
+  пиксельной сеткой). Теперь заливка рисуется с нахлёстом, а границы —
+  обычными линиями без сглаживания: они всегда сплошные.
 
-Сосед рисует свою оболочку так же, поэтому на общей границе оказывается по
-половине шва с каждой стороны — ровно одна линия, а не две.
+* **У зон влияния нет заливки.** Клетка под влиянием выглядит ровно как
+  обычная, а влияние показывают только маркеры. Раньше зона заливалась
+  цветом стороны, и это спорило с заливками фракций: серые и синие пятна
+  читались как третья сущность помимо игроков.
 
-Заливка плоская: никакого градиента. Рельеф поля должен читаться по швам и
-по граням гексов игроков, а не по переливам цвета — градиент делал поле
-похожим на стёганое одеяло и спорил с сеткой.
+* **Маркеры рисуются поверх любой клетки.** Цвет маркера означает сторону:
+  тёмные чернила у чёрных, светлая бумага у белых. Если маркер совпадает по
+  светлоте с клеткой под ним (тёмный на чёрном гексе, светлый на белом),
+  ему добавляется тонкая обводка противоположного тона. Это дешевле и
+  спокойнее, чем ореол на всех маркерах: обводка появляется только там, где
+  без неё маркер пропадёт.
 
-Объём (грани) получают только гексы игроков: у пустой ячейки граней нет,
-поэтому она остаётся ровным плоским пятном. Если объём выключен клавишей,
-гексы игроков тоже становятся плоскими.
-
-Каждый спрайт рисуется один раз и дальше только блитится. Отрисовка блитом
-дешевле, чем polygon + линии, поэтому визуальные эффекты не замедляют кадр.
+Каждый спрайт рисуется один раз и дальше только блитится: отрисовка блитом
+дешевле, чем polygon + линии, поэтому маркеры не замедляют кадр.
 """
-from math import cos, pi, sin, sqrt
+import io
+import math
+import os
 
 import pygame as pg
-from pygame import gfxdraw
 
 from config import map_config, volume
-from hexawar.core.color import mix
 from hexawar.core.hexshape import hexagon_points
-from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_OVERLAP,
-                              SEAM_WIDTH, SPRITE_PAD)
+from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 
 # Направление на источник света для фаски. Свет падает сверху-слева.
 LIGHT_X, LIGHT_Y = -0.42, -0.91
 
-# Цвета зон влияния.
-#
-# Одной яркости не хватает: чёрная зона упирается в фон и перестаёт
-# отличаться от пустых клеток, а белая выцветает до почти белого. Поэтому
-# стороны различаются ещё и оттенком — холодный синий у чёрных, тёплый
-# янтарный у белых. Это читается мгновенно и не спорит с самими гексами,
-# которые остаются чисто чёрными и белыми.
-ZONE_TINT_BLACK = (22, 46, 140)
-ZONE_TINT_WHITE = (255, 208, 120)
+# Насколько заливка выходит за геометрическую границу гекса. Нахлёст нужен
+# против щели в пиксель, но перекрывает границу, которую рисует сосед:
+# поэтому заливка идёт ровно по контуру, а стык держит граница толщиной в
+# два пикселя — она у соседей совпадает и накрывает округление вершины.
+FILL_OVERLAP = 1.0
 
-# Маркеры силы берутся контрастными к СВОЕЙ заливке, а не к заливке вообще:
-# на светлой янтарной зоне светлые точки не видны совсем. Поэтому у чёрных
-# маркеры светлые, у белых — тёмные.
-ZONE_ACCENT_BLACK = (205, 232, 255)
-ZONE_ACCENT_WHITE = (100, 62, 16)
+# Сколько силы нужно для контроля. Дублирует core.influence, но отрисовка
+# не должна зависеть от логики ради одной константы.
+CONTROL_AT = 4
 
+# Звезда контроля лежит в assets/icons: это графика, а не код, поэтому путь
+# считается от корня репозитория — так же, как шрифты.
+STAR_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    'assets', 'icons', 'star.svg')
 
-def _int_points(points):
-    """Полигон в целых пикселях: так gfxdraw не даёт двойных линий."""
-    return [(int(round(x)), int(round(y))) for x, y in points]
-
-
-def _mask(size, points):
-    """Маска по контуру гекса: ею обрезаются грани."""
-    mask = pg.Surface((size, size), pg.SRCALPHA)
-    gfxdraw.filled_polygon(mask, _int_points(points), (255, 255, 255, 255))
-    return mask
+# Готовые звёзды по (размер, цвет): перекраска и масштабирование SVG стоят
+# заметно дороже, чем блит готовой картинки.
+_star_cache = {}
 
 
 def _shift(color, delta):
@@ -71,10 +65,29 @@ def _shift(color, delta):
 
     Именно сдвиг, а не умножение: у почти чёрной заливки умножение почти
     ничего не меняет (29 * 0.7 = 20, разница 9), а у почти белой не меняет
-    осветление (241 * 1.3 упирается в 255). Из-за этого у чёрного гекса
-    пропадали нижние грани, а у белого — верхние.
+    осветление (241 * 1.3 упирается в 255). Из-за этого у тёмного гекса
+    пропадали нижние грани, а у светлого — верхние.
     """
     return tuple(max(0, min(255, channel + delta)) for channel in color)
+
+
+def marker_color(net):
+    """Цвет маркера влияния: чернила для чёрных, бумага для белых."""
+    return theme['ink'] if net > 0 else theme['paper']
+
+
+def _luminance(color):
+    return sum(color[:3]) / 3
+
+
+def _needs_edge(color, tile_fill):
+    """Сливается ли маркер с клеткой под ним.
+
+    Порог подобран по замеру: при разнице яркости меньше ~70 единиц тонкий
+    контур уже виден, а маркер без него пропадает. На песочной клетке и на
+    гексе противоположной стороны разница большая, и обводка не нужна.
+    """
+    return abs(_luminance(color) - _luminance(tile_fill)) < 70
 
 
 def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
@@ -83,13 +96,6 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
     Кольцо между контуром и сжатой копией делится на шесть трапеций по
     числу рёбер; яркость каждой считается по её нормали. Так у гекса
     появляются настоящие грани, а не только заливка.
-
-    Шаг задан в единицах яркости, поэтому обе грани видны на любой заливке:
-    и у тёмной, и у светлой клетки светлая грань светлее на столько же,
-    на сколько тёмная темнее.
-
-    Фаска намеренно заметнее шва: именно она отличает гекс игрока от пустой
-    ячейки, поэтому её нельзя делать почти невидимой.
     """
     size = layer.get_size()[0]
     r = radius * scale
@@ -106,158 +112,167 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
         # Нормаль ребра — от центра к его середине.
         normal_x = (outer[index][0] + outer[following][0]) / 2 - cx
         normal_y = (outer[index][1] + outer[following][1]) / 2 - cy
-        length = sqrt(normal_x * normal_x + normal_y * normal_y) or 1
+        length = math.sqrt(normal_x * normal_x + normal_y * normal_y) or 1
         dot = (normal_x / length) * LIGHT_X + (normal_y / length) * LIGHT_Y
         color = _shift(fill, int(round(step * dot)))
         quad = [outer[index], outer[following], inner[following], inner[index]]
-        points = _int_points(quad)
-        gfxdraw.filled_polygon(ring, points, (*color, 255))
-        gfxdraw.aapolygon(ring, points, (*color, 255))
+        pg.draw.polygon(ring, color, quad)
+        pg.draw.lines(ring, color, True, quad)
 
-    ring.blit(_mask(size, hexagon_points(cx, cy, radius, scale)), (0, 0),
-              special_flags=pg.BLEND_RGBA_MIN)
+    mask = pg.Surface((size, size), pg.SRCALPHA)
+    pg.draw.polygon(mask, (255, 255, 255, 255),
+                    hexagon_points(cx, cy, radius, scale))
+    ring.blit(mask, (0, 0), special_flags=pg.BLEND_RGBA_MIN)
     layer.blit(ring, (0, 0))
 
 
-def make_hex_sprite(radius, fill, seam, scale=1.0, pad=SPRITE_PAD,
+def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
                     glow=None, volume=False):
-    """Собирает гекс как спрайт.
+    """Собирает гекс как спрайт: заливка с нахлёстом и граница линиями.
 
     radius — радиус гекса в пикселях до масштабирования;
-    pad — запас вокруг гекса под подсветку;
+    fill — цвет заливки клетки;
+    border — цвет границы между клетками;
+    pad — запас вокруг гекса под кольцо подсветки;
     glow — цвет подсветки (используется для ячейки под курсором);
-    volume — добавить грани по рёбрам (только для гексов игроков).
+    volume — добавить фаску по рёбрам (только для гексов игроков).
     """
-    size = int(2 * (radius * scale + pad))
+    size = int(2 * (radius * scale + pad)) + 2
     cx = cy = size / 2
     layer = pg.Surface((size, size), pg.SRCALPHA)
 
-    # 1. Оболочка цвета шва. Выступает за границу на SEAM_OVERLAP, чтобы
-    #    между спрайтами не проскочила прозрачная щель.
-    grow = (radius * scale + SEAM_OVERLAP) / (radius * scale)
-    shell = hexagon_points(cx, cy, radius, scale * grow)
-    gfxdraw.filled_polygon(layer, _int_points(shell), (*seam, 255))
-    gfxdraw.aapolygon(layer, _int_points(shell), (*seam, 255))
-
-    # 2. Заливка. Отступает внутрь ровно на половину толщины шва: тогда на
-    #    общей границе двух гексов остаётся полоса шириной в один шов, а не
-    #    два. Запас SEAM_OVERLAP сюда не входит — он спрятан под заливкой
-    #    соседа и нужен только против щели в один пиксель.
-    #
-    #    Заливка плоская: цвет один на весь гекс, без градиента.
-    inset = SEAM_WIDTH * scale / 2
-    inner_scale = scale * (radius * scale - inset) / (radius * scale)
-    body = _int_points(hexagon_points(cx, cy, radius, inner_scale))
-    gfxdraw.filled_polygon(layer, body, (*fill, 255))
-    gfxdraw.aapolygon(layer, body, (*fill, 255))
+    # 1. Заливка с нахлёстом. Перекрытие с соседями прячет округление.
+    body = hexagon_points(cx, cy, radius, scale * FILL_OVERLAP)
+    pg.draw.polygon(layer, fill, body)
 
     if volume:
-        _add_bevel(layer, cx, cy, radius, inner_scale, fill,
-                   BEVEL_WIDTH * inner_scale, BEVEL_STEP)
+        _add_bevel(layer, cx, cy, radius, scale, fill,
+                   BEVEL_WIDTH * scale, BEVEL_STEP)
+
+    # 2. Граница — обычные линии по точному контуру, без сглаживания.
+    #    Именно отказ от aapolygon убрал серую кашу на диагональных рёбрах.
+    if border:
+        width = max(1, int(round(SEAM_WIDTH * scale)))
+        pg.draw.polygon(layer, border, hexagon_points(cx, cy, radius, scale),
+                        width)
 
     if glow:
-        # Подсветка — яркое кольцо по всей кромке. В отличие от шва, ему нужны
-        # все шесть рёбер: подсвеченная клетка рисуется последней, поэтому её
-        # кольцо целиком ложится поверх соседей, а не режется ими.
-        glow_points = hexagon_points(cx, cy, radius, scale * 0.94)
+        # Подсветка — яркое кольцо по всей кромке. Подсвеченная клетка
+        # рисуется последней, поэтому её кольцо ложится поверх соседей.
+        glow_points = hexagon_points(cx, cy, radius, scale * 0.97)
         width = max(2, int(round(3 * scale)))
-        for index in range(6):
-            pg.draw.line(layer, glow, glow_points[index],
-                         glow_points[(index + 1) % 6], width)
+        pg.draw.polygon(layer, glow, glow_points, width)
 
     return layer.convert_alpha()
 
 
-def _zone_fill(net):
-    """Цвет заливки пустой клетки по перевесу.
+def _dot_positions(count, radius):
+    """Точки силы: при двух — горизонтально, дальше — по кругу.
 
-    Светлое пятно у чёрных, тёмное у белых: стороны у нас чёрная и белая,
-    поэтому различать их можно только яркостью. Насыщенность растёт с силой,
-    но слабее, чем линейно: разница между 1 и 2 видна, между 5 и 6 — уже нет,
-    и это нормально, потому что там обе уже глубоко в контроле.
+    Горизонтальная пара читается как «два», вертикальная — как двоеточие и
+    путается с продолжением линии. Поэтому двойку ставим боком.
     """
-    # Насыщенность подобрана по замеру: сдвиг меньше ~40 единиц яркости на
-    # фоне шума и градиента не читается вовсе. Первая версия давала 18-36 —
-    # именно поэтому «ничего не менялось» на глаз.
-    if net > 0:
-        strength = min(1.0, net / 6.0)
-        return mix(theme['empty_fill'], ZONE_TINT_BLACK, 0.34 + 0.58 * strength)
-    strength = min(1.0, -net / 6.0)
-    return mix(theme['empty_fill'], ZONE_TINT_WHITE, 0.34 + 0.58 * strength)
+    if count <= 0:
+        return []
+    if count == 1:
+        return [(0.0, 0.0)]
+    if count == 2:
+        return [(-radius, 0.0), (radius, 0.0)]
+    positions = []
+    for index in range(count):
+        angle = 2 * math.pi * index / count - math.pi / 2
+        positions.append((radius * math.cos(angle), radius * math.sin(angle)))
+    return positions
 
 
-def _zone_markers(layer, cx, cy, radius, scale, net, style):
-    """Маркеры силы внутри спрайта: точки или шкала у кромки."""
-    count = min(6, abs(net))
-    color = ZONE_ACCENT_BLACK if net > 0 else ZONE_ACCENT_WHITE
+def _star_sprite(size, color):
+    """Готовая звезда нужного размера и цвета, из SVG в assets.
 
-    if style == 'fill+dots':
-        marker_radius = radius * scale * 0.31
-        dot = max(3, int(round(3.0 * scale)))
-        for index in range(count):
-            if count == 1:
-                px, py = cx, cy
-            else:
-                angle = 2 * pi * index / count - pi / 2
-                px = cx + marker_radius * cos(angle)
-                py = cy + marker_radius * sin(angle)
-            pg.draw.circle(layer, color, (int(px), int(py)), dot)
+    SVG растеризуется сразу в нужный размер, а не грузится в исходные 24 px
+    и потом растягивается: увеличенный растр теряет чёткость, а контур здесь
+    тонкий и от этого расплывается. Иконка из Lucide (ISC, см. лицензию
+    рядом), поэтому и подменяем width/height в тексте перед разбором.
+    """
+    key = (size, color)
+    cached = _star_cache.get(key)
+    if cached is not None:
+        return cached
+    with open(STAR_PATH, encoding='utf-8') as handle:
+        svg = handle.read()
+    svg = svg.replace('width="24"', 'width="%d"' % size)
+    svg = svg.replace('height="24"', 'height="%d"' % size)
+    icon = pg.image.load(io.BytesIO(svg.encode('utf-8')),
+                         'star.svg').convert_alpha()
+    # Красим силуэт: в SVG контур белый, поэтому умножение даёт нужный оттенок.
+    icon.fill((*color, 255), special_flags=pg.BLEND_RGBA_MULT)
+    _star_cache[key] = icon
+    return icon
+
+
+def _draw_star(layer, cx, cy, radius, color, scale):
+    """Звезда контроля: контур в цвет стороны, при нужде с обводкой."""
+    size = max(8, int(round(radius * 0.9)))
+    icon = _star_sprite(size, color)
+    layer.blit(icon, (int(cx - size / 2), int(cy - size / 2)))
+
+
+def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
+    """Рисует маркеры влияния в центре клетки.
+
+    net — перевес (положительный у чёрных), tile_fill — заливка клетки под
+    маркером: по ней решается, нужна ли контрастная обводка.
+    """
+    if not net:
         return
 
-    if style == 'fill+bars':
-        unit = max(2, int(round(3 * scale)))
-        gap = max(1, int(round(1.6 * scale)))
-        height = max(2, int(round(3.4 * scale)))
-        total = count * unit + (count - 1) * gap
-        start = cx - total / 2
-        top = cy + radius * scale * 0.42
-        for index in range(count):
-            pg.draw.rect(layer, color,
-                         (int(start + index * (unit + gap)), int(top),
-                          unit, height))
+    color = marker_color(net)
+    edge = None
+    if _needs_edge(color, tile_fill):
+        edge = theme['paper'] if net > 0 else theme['ink']
+
+    if abs(net) >= CONTROL_AT:
+        if edge:
+            # Обводка — та же звезда чуть крупнее, нарисованная цветом края.
+            halo_size = max(10, int(round(radius * 0.9)))
+            halo = _star_sprite(halo_size, edge)
+            # Утолщаем контур: несколько смещённых копий дают ореол.
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                layer.blit(halo, (int(cx - halo_size / 2 + dx * scale),
+                                  int(cy - halo_size / 2 + dy * scale)))
+        _draw_star(layer, cx, cy, radius, color, scale)
+        return
+
+    count = min(6, abs(net))
+    marker_radius = radius * 0.30
+    dot = max(3, int(round(4.0 * scale)))
+    for dx, dy in _dot_positions(count, marker_radius):
+        pos = (int(cx + dx), int(cy + dy))
+        if edge:
+            pg.draw.circle(layer, edge, pos, dot + max(1, int(round(2 * scale))))
+        pg.draw.circle(layer, color, pos, dot)
 
 
-def make_zone_sprite(radius, net, style, scale=1.0, pad=SPRITE_PAD):
-    """Пустая клетка под влиянием: заливка силой и маркеры.
+def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD):
+    """Только маркеры влияния, без заливки и границы.
 
-    Размер и геометрия те же, что у обычного гекса, поэтому спрайт ложится
-    ровно в сетку и не спорит со швами.
+    Спрайт ложится поверх клетки, поэтому в нём прозрачно всё, кроме самих
+    маркеров. Размер тот же, что у гекса, — так центры совпадают.
     """
-    size = int(2 * (radius * scale + pad))
+    size = int(2 * (radius * scale + pad)) + 2
     cx = cy = size / 2
     layer = pg.Surface((size, size), pg.SRCALPHA)
-
-    grow = (radius * scale + SEAM_OVERLAP) / (radius * scale)
-    shell = hexagon_points(cx, cy, radius, scale * grow)
-    gfxdraw.filled_polygon(layer, _int_points(shell), (*theme.seam, 255))
-    gfxdraw.aapolygon(layer, _int_points(shell), (*theme.seam, 255))
-
-    inset = SEAM_WIDTH * scale / 2
-    inner_scale = scale * (radius * scale - inset) / (radius * scale)
-    body = _int_points(hexagon_points(cx, cy, radius, inner_scale))
-    gfxdraw.filled_polygon(layer, body, (*_zone_fill(net), 255))
-    gfxdraw.aapolygon(layer, body, (*_zone_fill(net), 255))
-
-    _zone_markers(layer, cx, cy, radius, inner_scale, net, style)
+    draw_markers(layer, cx, cy, radius * scale, net, tile_fill, scale)
     return layer.convert_alpha()
 
 
 class SpriteCache:
-    """Кэширует спрайты по (владелец, состояние, масштаб, тема, объём).
-
-    Масштаб квантуется: зум камеры идёт шагами, поэтому полный набор картинок
-    невелик и считается один раз на каждую пару (тема, объём).
-    """
+    """Кэширует спрайты по (владелец, состояние, масштаб, тема, объём)."""
 
     # Шагов на единицу масштаба. При 20 зум 0.45 и 1.0 ложатся на разные
-    # ступени, а соседние ступени отличаются на 5% — пересчёт спрайта при
-    # зуме не заметен глазом.
+    # ступени, а соседние ступени отличаются на 5% — пересчёт незаметен.
     SCALE_STEPS = 20
 
     # Верхняя граница кэша с запасом над максимальным зумом камеры (2.2).
-    # С прежним пределом «20 шагов», то есть масштабом 1.0, при приближении
-    # карта растягивалась, а спрайты оставались прежнего размера — отсюда
-    # были щели между гексами при зуме.
     MAX_SCALE = 3.0
 
     def __init__(self):
@@ -275,39 +290,34 @@ class SpriteCache:
         self._cache = {}
         self._zone_cache = {}
 
-    def zone_sprite(self, net, style, scale=1.0):
-        """Спрайт пустой клетки с влиянием.
+    def zone_sprite(self, net, owner=0, scale=1.0):
+        """Маркеры влияния для клетки с владельцем owner.
 
-        net — перевес (положительный у чёрных), style — вариант визуала.
-        Заливка и маркеры силы зависят только от net и зума, поэтому их
-        можно запечь в спрайт и дальше только блитить. Это принципиально:
-        рисовать маркеры полигонами каждый кадр стоило около 9 мс на экран.
+        owner нужен, чтобы подобрать обводку под заливку клетки: на чёрном
+        гексе тёмный маркер требует светлого контура. Заливки у спрайта нет —
+        клетка под ним остаётся собой.
         """
-        if style == 'off' or not net:
-            return self.hex_sprite(0, scale=scale)
-        # Варианты A и C рисуют одинаковую заливку: разница между ними только
-        # в границе контроля, которую рисует mapview. Спрайт у них общий,
-        # поэтому ключ кэша приводим к одному виду.
-        if style in ('fill', 'fill-outline'):
-            style = 'fill'
+        if not net:
+            return None
         quantized = self.quantize(scale)
-        key = (style, net, quantized)
+        key = (net, owner, quantized)
         cached = self._zone_cache.get(key)
         if cached is not None:
             return cached
-        sprite = make_zone_sprite(map_config.radius, net, style,
-                                  scale=quantized)
+        sprite = make_marker_sprite(map_config.radius, net,
+                                    theme.tile_fill(owner), scale=quantized)
         self._zone_cache[key] = sprite
         return sprite
 
-    def hex_sprite(self, owner, scale=1.0, hover=False):
+    def hex_sprite(self, owner, scale=1.0, hover=False, border=True):
         """Спрайт гекса.
 
         owner — 0 для пустой ячейки, 1 и 2 для игроков;
-        hover — подсветка кольцом (используется независимо от владельца).
+        hover — подсветка кольцом;
+        border — рисовать ли границу клетки.
         """
         quantized = self.quantize(scale)
-        key = (theme.name, volume.name, owner, hover, quantized)
+        key = (theme.name, volume.name, owner, hover, border, quantized)
         cached = self._cache.get(key)
         if cached is not None:
             return cached
@@ -315,11 +325,10 @@ class SpriteCache:
         sprite = make_hex_sprite(
             map_config.radius,
             theme.tile_fill(owner),
-            theme.seam,
+            theme.seam if border else None,
             scale=quantized,
             glow=theme['hover_glow'] if hover else None,
-            # Грани получают только гексы игроков: у пустых ячеек их нет,
-            # поэтому поле остаётся ровной плоской поверхностью.
+            # Грани получают только гексы игроков: у пустых ячеек их нет.
             volume=volume.enabled and bool(owner),
         )
         self._cache[key] = sprite

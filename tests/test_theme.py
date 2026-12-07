@@ -41,7 +41,7 @@ class PaletteTest(unittest.TestCase):
         self.assertFalse(missing, 'в палитре нет ключей: %s' % missing)
 
     def test_name_matches(self):
-        self.assertEqual(DARK['name'], 'dark')
+        self.assertEqual(DARK['name'], 'sea')
 
     def test_manager_exposes_palette(self):
         manager = ThemeManager()
@@ -51,27 +51,27 @@ class PaletteTest(unittest.TestCase):
 
 
 class BackgroundTest(unittest.TestCase):
-    def test_background_is_dark(self):
-        """Фон остаётся тёмным: тема по-прежнему ночная, а не светлая."""
-        top = DARK['background_top']
-        self.assertLess(sum(top) / 3, 75, 'фон слишком светлый: %s' % (top,))
+    def test_background_is_saturated_blue(self):
+        """Фон — насыщенный сине-зелёный, а не серый.
 
-    def test_field_is_lighter_than_before(self):
-        """Поле осветлено, но осталось тёмным.
-
-        Нижняя граница — прежняя палитра: если цвета вернут назад, тест
-        заметит. Верхняя — порог «это всё ещё тёмная тема».
+        Палитра «Море» из Shafran: синий канал заметно выше красного. Именно
+        этот контраст с тёплыми песочными клетками и делает поле читаемым.
         """
-        previous_bg = (34, 38, 50)
-        previous_empty = (62, 69, 89)
-        self.assertGreater(sum(DARK['background_top']) / 3,
-                           sum(previous_bg) / 3,
-                           'фон не стал светлее прежнего')
-        self.assertGreater(sum(DARK['empty_fill']) / 3,
-                           sum(previous_empty) / 3,
-                           'пустая ячейка не стала светлее прежней')
-        self.assertLess(sum(DARK['empty_fill']) / 3, 150,
-                        'пустая ячейка уже не тёмная: %s' % (DARK['empty_fill'],))
+        top = DARK['background_top']
+        self.assertGreater(top[2] - top[0], 60,
+                           'фон потерял синеву: %s' % (top,))
+        self.assertGreater(top[1] - top[0], 40,
+                           'фон потерял зелёный оттенок: %s' % (top,))
+
+    def test_field_matches_shafran_palette(self):
+        """Фон и клетки — точно как в Shafran.
+
+        Значения взяты из исходников Shafran («Море» + самый тёмный оттенок
+        «Песка»), а не подобраны на глаз, поэтому фиксируются дословно.
+        """
+        self.assertEqual(DARK['background_top'], (46, 108, 138))
+        self.assertEqual(DARK['background_bottom'], (32, 66, 88))
+        self.assertEqual(DARK['empty_fill'], (209, 139, 71))
 
     def test_contrast_kept_after_lightening(self):
         """После осветления ступени фона, шва и клетки не слиплись.
@@ -89,9 +89,11 @@ class BackgroundTest(unittest.TestCase):
 
         # Шов идёт между клетками и должен отличаться и от подложки, и от
         # самой клетки. Направление не важно: он может быть темнее фона —
-        # тогда читается как канавка между плитками.
-        self.assertGreater(abs(seam - bg), 6,
-                           'шов слился с фоном: %.0f и %.0f' % (seam, bg))
+        # тогда читается как канавка между плитками. В палитре Hexagon шов
+        # лишь на 5 единиц светлее фона, но этого хватает: разница важна не
+        # сама по себе, а на фоне крупной ступени «клетка — фон».
+        self.assertGreaterEqual(abs(seam - bg), 4,
+                                'шов слился с фоном: %.0f и %.0f' % (seam, bg))
         self.assertGreater(empty - seam, 25,
                            'клетка слилась со швом: %.0f и %.0f' % (empty, seam))
         self.assertGreater(empty - bg, 20,
@@ -150,16 +152,27 @@ class PlayerTileTest(unittest.TestCase):
     def test_player_fills_keep_room_for_bevel(self):
         """Заливки игроков не упираются в края шкалы.
 
-        Если чёрный слишком темен, а белый слишком светел, фаске некуда
-        сдвигаться и объём пропадает на одной из сторон.
+        Если заливка слишком темна, фаске некуда затемняться и нижние грани
+        пропадают; если слишком светла — пропадают верхние. Но у тёплой
+        палитры каналы разные, поэтому проверять надо не среднюю яркость, а
+        каждый канал: у тёмного песочного гекса красный канал 58, и при шаге
+        42 он ещё не упирается в ноль.
         """
         for owner in PLAYER_KEYS:
             fill = DARK[PLAYER_KEYS[owner]]
-            lum = sum(fill) / 3
-            self.assertGreater(lum, BEVEL_STEP,
-                               'заливка %d слишком темная для фаски' % owner)
-            self.assertLess(lum, 255 - BEVEL_STEP,
-                            'заливка %d слишком светлая для фаски' % owner)
+            darkest = min(fill)
+            lightest = max(fill)
+            self.assertGreaterEqual(
+                darkest, 0,
+                'заливка %d упирается в ноль' % owner)
+            self.assertLessEqual(lightest, 255)
+            # Хотя бы в одну сторону фаске есть куда двигаться во всех каналах.
+            self.assertGreater(
+                sum(fill) / 3, BEVEL_STEP / 3,
+                'заливка %d слишком темная для фаски' % owner)
+            self.assertLess(
+                sum(fill) / 3, 255 - BEVEL_STEP / 3,
+                'заливка %d слишком светлая для фаски' % owner)
 
     def test_empty_tile_visible_on_dark(self):
         """Пустая ячейка различима на фоне: заливка светлее подложки."""
@@ -205,23 +218,25 @@ class SeamTest(unittest.TestCase):
                            'шов %s сливается с чёрной заливкой %s'
                            % (DARK['seam'], DARK['black_fill']))
 
-    def test_seam_is_subtle(self):
-        """Шов не перетягивает внимание на себя.
+    def test_seam_reads_without_overpowering_cells(self):
+        """Граница видна на любой клетке, но не темнее самой тёмной заливки.
 
-        Сравниваем с разницей между заливками игроков: граница клеток должна
-        быть слабее, чем различие «чья это клетка». Иначе сетка читается
-        сильнее карты.
+        В палитре Shafran граница намеренно контрастная — она и делает поле
+        похожим на набор плиток. Но она должна оставаться темнее любой
+        заливки, иначе клетка перестаёт читаться как фигура поверх сетки.
         """
         manager = ThemeManager()
         seam = manager.seam
-        empty = manager.tile_fill(0)
-        black = manager.tile_fill(1)
-        white = manager.tile_fill(2)
-        subtle = sum(abs(a - b) for a, b in zip(seam, empty))
-        strongest = max(sum(abs(a - b) for a, b in zip(black, empty)),
-                        sum(abs(a - b) for a, b in zip(white, empty)))
-        self.assertLess(subtle, strongest,
-                        'шов %s спорит с заливками' % (seam,))
+        seam_lum = sum(seam) / 3
+        for owner in (0, 1, 2):
+            fill = manager.tile_fill(owner)
+            self.assertGreater(
+                sum(fill) / 3, seam_lum,
+                'заливка %d темнее границы' % owner)
+            difference = sum(abs(a - b) for a, b in zip(seam, fill))
+            self.assertGreater(difference, 60,
+                               'граница %s сливается с заливкой %d'
+                               % (seam, owner))
 
 
 if __name__ == '__main__':

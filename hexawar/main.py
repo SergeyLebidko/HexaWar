@@ -265,17 +265,9 @@ class Game:
             # прежней расстановки, и поле покажет контроль над пустотой.
             self.refresh_influence()
             self._sync_stats()
-        elif isinstance(action, tuple) and action[0] == 'zone':
-            self.set_zone_style(action[1])
         elif action == 'showcase':
             self.showcase.toggle()
             self.renderer.invalidate_all()
-
-    def set_zone_style(self, style):
-        """Меняет вариант отрисовки влияния и сохраняет его в настройках."""
-        self.hud.set_zone_style(style)
-        self.mapview.set_zone_style(style)
-        self._sync_stats()
 
     # --- действия ------------------------------------------------------
 

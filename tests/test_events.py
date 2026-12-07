@@ -213,24 +213,10 @@ def main():
     click(game, buttons['Витрина'].rect.center)
     check('кнопка витрины закрывает её', not game.showcase.visible)
 
-    # --- переключатели вариантов влияния ---
-    zone_buttons = {button.label: button for button in game.hud.buttons
-                    if isinstance(button.action, tuple)
-                    and button.action[0] == 'zone'}
-    check('в панели пять вариантов влияния', len(zone_buttons) == 5,
-          'найдено %d' % len(zone_buttons))
-
-    for label in ('B', 'A', 'D', '—', 'C'):
-        click(game, zone_buttons[label].rect.center)
-        active = [b.label for b in zone_buttons.values() if b.active]
-        check('вариант %s включён' % label,
-              active == [label],
-              'активны: %s' % active)
-
-    # Выключенная подсветка не рисует зон, но карта остаётся рабочей.
-    game.renderer.draw()
-    check('с выключенной подсветкой кадр собирается', True)
-    click(game, zone_buttons['B'].rect.center)
+    check('переключателя вариантов влияния нет',
+          not [b for b in game.hud.buttons
+               if isinstance(b.action, tuple) and b.action[0] == 'zone'],
+          'в панели остались кнопки вариантов')
 
     # --- подсказка влияния при наведении ---
     game.change_size('S')

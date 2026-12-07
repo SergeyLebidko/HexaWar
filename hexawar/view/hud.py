@@ -16,23 +16,9 @@ from hexawar.view.widgets import Button
 PANEL_MARGIN = 16
 BUTTON_HEIGHT = 34
 
-# Варианты отрисовки влияния. Пока не выбран лучший, все доступны из панели:
-# оценивать их надо на живом поле, а не на прототипе.
-ZONE_STYLES = (
-    ('A', 'fill-outline', 'заливка + граница'),
-    ('B', 'fill+dots', 'заливка + точки силы + граница'),
-    ('C', 'fill', 'только заливка'),
-    ('D', 'fill+bars', 'заливка + шкала силы + граница'),
-    ('—', 'off', 'без подсветки'),
-)
-
-# Варианты, у которых есть граница контроля. A и B различаются только
-# маркерами силы, C — без маркеров и без границы, D — шкала вместо точек.
-OUTLINED_STYLES = ('fill-outline', 'fill+dots', 'fill+bars')
-
 # Высота, которую панель занимает в окне. Камера получает остальную часть.
-# Шапка: отступ, ряд кнопок, строка подписей и нижний отступ.
-# Считается явно, иначе подпись второй строки вылезает на карту.
+# Шапка: отступ, ряд кнопок и нижний отступ.
+# Считается явно, иначе строка подсказки вылезает на карту.
 HUD_HEIGHT = 84
 
 
@@ -43,7 +29,6 @@ class Hud(Layer):
         self.zoom = 1.0
         self.fps = 0.0
         self.counts = {0: 0, 1: 0, 2: 0}
-        self.zone_style = 'fill+dots'
         self.hint = ''
         self.buttons = self._build_buttons()
         # Подсветка кнопок должна быть верной с первого кадра, до перерисовки.
@@ -72,17 +57,9 @@ class Hud(Layer):
         x += 12
         add('Витрина', 'showcase', 88)
 
-        # Переключатели вариантов влияния — во второй строке, там как раз
-        # есть место. Пять отдельных кнопок вместо одной циклической: так
-        # можно прыгнуть сразу к нужному варианту.
-        x = PANEL_MARGIN + 4
-        y = PANEL_MARGIN + BUTTON_HEIGHT + 4
-        for label, style, _hint in ZONE_STYLES:
-            buttons.append(Button((x, y, 26, 24), label,
-                                  ('zone', style), font_size=14))
-            x += 30
-        x += 8
-        self._zone_hint_x = x
+        # Вторая строка целиком отдана подсказке о влиянии: вариантов
+        # отрисовки больше нет, выбран один, поэтому переключать нечего.
+        self._hint_x = PANEL_MARGIN + 4
         return buttons
 
     @property
@@ -122,13 +99,6 @@ class Hud(Layer):
         self._sync_active()
         self.invalidate(self.bounds)
 
-    def set_zone_style(self, style):
-        if style == self.zone_style:
-            return
-        self.zone_style = style
-        self._sync_active()
-        self.invalidate(self.bounds)
-
     def set_hint(self, text):
         """Подсказка о влиянии под курсором.
 
@@ -149,8 +119,6 @@ class Hud(Layer):
                     button.active = value == map_config.size
                 elif kind == 'owner':
                     button.active = value == self.owner
-                elif kind == 'zone':
-                    button.active = value == self.zone_style
             else:
                 button.active = False
 
@@ -195,19 +163,13 @@ class Hud(Layer):
         self._draw_stats()
 
     def _draw_status(self):
-        """Вторая строка панели: подпись варианта и подсказка влияния."""
+        """Вторая строка панели: подсказка о влиянии под курсором."""
+        if not self.hint:
+            return
         font = fonts.medium(14)
-        label = next((hint for _key, style, hint in ZONE_STYLES
-                      if style == self.zone_style), '')
-        text = 'Влияние: %s' % label
-        rendered = font.render(text, True, theme['text_secondary'])
-        self.surface.blit(rendered, (self._zone_hint_x, PANEL_MARGIN + BUTTON_HEIGHT + 9))
-
-        if self.hint:
-            hint = font.render(self.hint, True, theme['text_primary'])
-            self.surface.blit(
-                hint, (self._zone_hint_x + rendered.get_width() + 18,
-                       PANEL_MARGIN + BUTTON_HEIGHT + 9))
+        hint = font.render(self.hint, True, theme['text_primary'])
+        self.surface.blit(hint, (self._hint_x,
+                                 PANEL_MARGIN + BUTTON_HEIGHT + 9))
 
     def _draw_stats(self):
         """Счётчики справа на панели."""

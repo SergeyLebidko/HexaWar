@@ -1,4 +1,4 @@
-"""Верхняя панель: размер карты, тема, объём, демо-заливка и статистика.
+"""Верхняя панель: размер карты, демо-заливка и статистика.
 
 Панель занимает полную ширину окна и имеет плотную подложку: карта
 начинается под ней, поэтому гексы не просвечивают сквозь кнопки. Слой
@@ -6,11 +6,11 @@
 """
 import pygame as pg
 
-from config import map_config, volume
+from config import map_config
 from hexawar.fonts import fonts
 from hexawar.view.renderer import Layer
 from hexawar.settings import W
-from hexawar.theme import theme, PLAYER_NAMES
+from hexawar.theme import PLAYER_NAMES, theme
 from hexawar.view.widgets import Button
 
 PANEL_MARGIN = 16
@@ -45,8 +45,6 @@ class Hud(Layer):
         for size in ('S', 'M', 'L'):
             add(size, ('size', size), 36)
         x += 12
-        add('Тема', 'theme', 72)
-        add('Объём', 'volume', 82)
         add('Демо', 'demo', 70)
         add('Сброс', 'clear', 70)
         x += 12
@@ -124,11 +122,9 @@ class Hud(Layer):
         self._draw_stats()
 
     def _draw_status(self):
-        """Вторая строка панели: активная фракция и оформление карты."""
+        """Вторая строка панели: активная фракция."""
         parts = [
             'Фракция: %s' % PLAYER_NAMES.get(self.owner, 'нет'),
-            'Тема: %s' % ('светлая' if theme.name == 'light' else 'тёмная'),
-            'Гексы: %s' % ('объёмные' if volume.enabled else 'плоские'),
         ]
         font = fonts.medium(14)
         x = PANEL_MARGIN + 4

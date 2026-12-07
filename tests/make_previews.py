@@ -1,7 +1,4 @@
-"""Снимки для README: карта в обеих темах и витрина гексов.
-
-Отличается от smoke_render.py тем, что пишет несколько фиксированных кадров
-с «живым» содержимым — такие можно класть в репозиторий.
+"""Снимки для README: карта и витрина гексов.
 
     SDL_VIDEODRIVER=dummy python tests/make_previews.py
 """
@@ -17,37 +14,33 @@ if ROOT not in sys.path:
 
 import pygame as pg  # noqa: E402
 
+from config import map_config  # noqa: E402
+from hexawar.core.tilemap import TileMap  # noqa: E402
+from hexawar.settings import H, W  # noqa: E402
 from hexawar.view.background import Background  # noqa: E402
 from hexawar.view.camera import Camera  # noqa: E402
-from config import map_config, volume  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
-from hexawar.settings import W, H  # noqa: E402
 from hexawar.view.showcase import Showcase  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
-from hexawar.theme import THEMES, theme  # noqa: E402
-from hexawar.core.tilemap import TileMap  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, 'screenshots')
 
 
-def build(size='M', theme_name='light', volume_enabled=True):
+def build(size='M'):
     map_config.set_size(size)
-    theme.current = THEMES[theme_name]
-    volume.set(volume_enabled)
     cache.clear()
 
     sc = pg.display.set_mode((W, H))
     tilemap = TileMap()
     tilemap.demo_split()
 
+    # Камера всегда вписывает карту — так же, как это делает игра при
+    # переключении размера. Превью должны совпадать с тем, что видит игрок.
     camera = Camera()
     camera.set_viewport(0, HUD_HEIGHT, W, H)
-    camera.set_map(map_config.width, map_config.height, fit=(size == 'S'))
-    if size != 'S':
-        camera.zoom = 1.0
-        camera.clamp()
+    camera.set_map(map_config.width, map_config.height, fit=True)
 
     view = MapView(sc, tilemap, camera)
     hud = Hud(sc)
@@ -68,24 +61,18 @@ def main():
     pg.init()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    # Тёмная тема — основная, поэтому и превью начинается с неё.
-    sc, view, hud, showcase, renderer = build('M', 'dark', True)
-    view.set_hover((11, 8))
+    sc, view, hud, showcase, renderer = build('M')
+    view.set_hover((7, 6))
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-dark.png')
 
-    sc, view, hud, showcase, renderer = build('M', 'light', True)
-    view.set_hover((11, 8))
+    sc, view, hud, showcase, renderer = build('L')
     renderer.invalidate_all()
     renderer.draw()
-    save(sc, 'preview-light.png')
+    save(sc, 'preview-large.png')
 
-    sc, view, hud, showcase, renderer = build('S', 'dark', False)
-    renderer.draw()
-    save(sc, 'preview-flat.png')
-
-    sc, view, hud, showcase, renderer = build('S', 'dark', True)
+    sc, view, hud, showcase, renderer = build('S')
     showcase.toggle()
     renderer.invalidate_all()
     renderer.draw()

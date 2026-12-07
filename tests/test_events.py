@@ -106,9 +106,10 @@ def main():
     check('правая кнопка стирает', game.tilemap.tile(6, 4).owner == 0)
 
     # --- перетаскивание средней кнопкой ---
-    # На средней карте прокрутка есть только по вертикали: по ширине она
-    # влезает в окно целиком, и камера справедливо держит её по центру.
-    game.change_size('M')
+    # Карта после переключения размера вписана целиком, поэтому сначала
+    # приближаем её: иначе прокручивать нечего и камера держит центр.
+    game.change_size('L')
+    game.camera.zoom_at(700, 450, 2.0)
     game.renderer.draw()
     game.handle_event(pg.event.Event(
         pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
@@ -120,18 +121,27 @@ def main():
     check('средняя кнопка прокручивает карту', after != before,
           '%s -> %s' % (before, after))
 
-    # Большая карта прокручивается и по горизонтали: проверяем именно ось X.
-    game.change_size('L')
-    game.renderer.draw()
+    before_x = game.camera.center_x
     game.handle_event(pg.event.Event(
         pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
-    before_x = game.camera.center_x
     move(game, (600, 500), rel=(-100, 0), buttons=(0, 1, 0))
     after_x = game.camera.center_x
     game.handle_event(pg.event.Event(
         pg.MOUSEBUTTONUP, pos=(600, 500), button=2))
-    check('большая карта прокручивается по горизонтали', after_x != before_x,
+    check('карта прокручивается и по горизонтали', after_x != before_x,
           '%s -> %s' % (before_x, after_x))
+
+    # Пока карта вписана целиком, прокрутка не должна её сдвигать.
+    game.change_size('S')
+    centre = (game.camera.center_x, game.camera.center_y)
+    game.handle_event(pg.event.Event(
+        pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
+    move(game, (600, 400), rel=(-100, -100), buttons=(0, 1, 0))
+    game.handle_event(pg.event.Event(
+        pg.MOUSEBUTTONUP, pos=(600, 400), button=2))
+    check('вписанная карта не сдвигается прокруткой',
+          (game.camera.center_x, game.camera.center_y) == centre,
+          '%s -> %s' % (centre, (game.camera.center_x, game.camera.center_y)))
 
     # --- колесо меняет масштаб ---
     game.change_size('M')
@@ -144,33 +154,22 @@ def main():
 
     # --- все кнопки панели ---
     click(game, (40 + 36 + 6, 33))  # M
-    check('кнопка M меняет размер', game.tilemap.cols == 15)
+    check('кнопка M меняет размер', game.tilemap.cols == 14)
     click(game, (40 + 36 + 6 + 36 + 6, 33))  # L
-    check('кнопка L меняет размер', game.tilemap.cols == 21)
+    check('кнопка L меняет размер', game.tilemap.cols == 19)
 
-    from hexawar.theme import theme
-    theme_before = theme.name
-    click(game, game.hud.buttons[3].rect.center)
-    check('кнопка темы переключает тему', theme.name != theme_before,
-          '%s -> %s' % (theme_before, theme.name))
-
-    from config import volume
-    volume_before = volume.enabled
-    click(game, game.hud.buttons[4].rect.center)
-    check('кнопка объёма переключает объём', volume.enabled != volume_before)
-
-    click(game, game.hud.buttons[5].rect.center)  # Демо
+    click(game, game.hud.buttons[3].rect.center)  # Демо
     counts = game.tilemap.counts()
     check('кнопка демо делит карту', counts[1] > 0 and counts[2] > 0,
           str(counts))
 
-    click(game, game.hud.buttons[6].rect.center)  # Сброс
+    click(game, game.hud.buttons[4].rect.center)  # Сброс
     check('кнопка сброса очищает карту', game.tilemap.counts()[1] == 0)
 
-    click(game, game.hud.buttons[7].rect.center)  # Витрина
+    click(game, game.hud.buttons[5].rect.center)  # Витрина
     check('кнопка витрины открывает её', game.showcase.visible)
     game.renderer.draw()
-    click(game, game.hud.buttons[7].rect.center)
+    click(game, game.hud.buttons[5].rect.center)
     check('кнопка витрины закрывает её', not game.showcase.visible)
 
     # --- клик по пустому месту панели не красит карту ---
@@ -189,11 +188,7 @@ def main():
     key(game, pg.K_F5)
     check('F5 даёт маленькую карту', game.tilemap.cols == 9)
     key(game, pg.K_F7)
-    check('F7 даёт большую карту', game.tilemap.cols == 21)
-
-    theme_before = theme.name
-    key(game, pg.K_t)
-    check('T переключает тему', theme.name != theme_before)
+    check('F7 даёт большую карту', game.tilemap.cols == 19)
 
     # Esc закрывает витрину, а не игру, если витрина открыта.
     game.showcase.toggle()

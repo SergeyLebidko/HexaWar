@@ -9,15 +9,13 @@ import pygame as pg
 
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
-from config import (map_config, volume, load_preferences,
-                    save_preferences)
+from config import map_config, load_preferences, save_preferences
 from hexawar.view.hud import HUD_HEIGHT, Hud
 from hexawar.view.mapview import MapView
 from hexawar.view.renderer import Renderer
 from hexawar.settings import FPS, H, W, WINDOW_TITLE
 from hexawar.view.showcase import Showcase
 from hexawar.view.sprites import cache
-from hexawar.theme import THEMES, theme
 from hexawar.core.tilemap import TileMap
 
 # С каким шагом двигается камера при удержании клавиш. Значение в пикселях
@@ -35,18 +33,11 @@ def apply_saved_preferences():
         return
 
     map_config.set_size(prefs.get('map_size', map_config.size))
-    saved_theme = prefs.get('theme')
-    if saved_theme in THEMES:
-        theme.current = THEMES[saved_theme]
-    if 'volume' in prefs:
-        volume.set(prefs['volume'])
 
 
 def store_preferences():
     save_preferences({
         'map_size': map_config.size,
-        'theme': theme.name,
-        'volume': volume.enabled,
     })
 
 
@@ -84,21 +75,17 @@ class Game:
 
     # --- карта ---------------------------------------------------------
 
-    def reset_map(self, fit=None, initial=False):
-        """Создаёт карту текущего размера и центрирует камеру.
+    def reset_map(self, initial=False):
+        """Создаёт карту текущего размера и вписывает её в окно.
 
-        Маленькая карта вписывается в окно целиком, средняя и большая
-        показываются в масштабе 1:1 с прокруткой.
+        Карта любого размера при переключении показывается целиком: масштаб
+        подбирается так, чтобы поле вошло в видимую область. Игрок дальше
+        сам приближает нужный участок колесом. Это же касается большой карты:
+        увидеть поле целиком, а не кусок в масштабе 1:1, полезнее на старте.
         """
         self.tilemap = TileMap()
-        if fit is None:
-            fit = map_config.size == 'S'
         width, height = map_config.width, map_config.height
-        # Масштаб выставляется до привязки карты: иначе fit_zoom посчитается
-        # от прежнего зума, а center подхватит старое значение.
-        if not fit:
-            self.camera.zoom = 1.0
-        self.camera.set_map(width, height, fit=fit)
+        self.camera.set_map(width, height, fit=True)
         self.mapview.set_map(self.tilemap, self.camera)
         self.hud.set_stats(self.camera.zoom, self.tilemap.counts(), 0)
         if not initial:
@@ -163,14 +150,6 @@ class Game:
         if key == pg.K_F2:
             self.showcase.toggle()
             self.renderer.invalidate_all()
-            return
-
-        if key in (pg.K_t, pg.K_F1):
-            self.switch_theme()
-            return
-
-        if key == pg.K_v:
-            self.switch_volume()
             return
 
         if key == pg.K_g:
@@ -257,9 +236,6 @@ class Game:
             self.dragging = False
 
     def _on_wheel(self, event):
-        if self.showcase.visible:
-            self.switch_volume()
-            return
         factor = ZOOM_STEP if event.y > 0 else 1 / ZOOM_STEP
         # Координаты курсора при событии колеса SDL не передаёт — берём
         # текущую позицию мыши.
@@ -270,10 +246,6 @@ class Game:
     def _run_action(self, action):
         if isinstance(action, tuple) and action[0] == 'size':
             self.change_size(action[1])
-        elif action == 'theme':
-            self.switch_theme()
-        elif action == 'volume':
-            self.switch_volume()
         elif action == 'demo':
             self.demo_split()
         elif action == 'clear':
@@ -328,27 +300,6 @@ class Game:
         self.tilemap.demo_split()
         self.mapview.invalidate_all()
         self._sync_stats()
-
-    def switch_theme(self):
-        theme.toggle()
-        self.background.rebuild()
-        # Спрайты кэшируются по теме, но у пустых ячеек тени нет: их
-        # перерисовка обязательна, иначе на новом фоне останутся старые.
-        cache.clear()
-        self.mapview.invalidate_all()
-        self.hud.refresh()
-        self.showcase.invalidate_all()
-        self.renderer.invalidate_all()
-        store_preferences()
-
-    def switch_volume(self):
-        volume.toggle()
-        cache.clear()
-        self.mapview.invalidate_all()
-        self.hud.refresh()
-        self.showcase.invalidate_all()
-        self.renderer.invalidate_all()
-        store_preferences()
 
     def quit(self):
         store_preferences()

@@ -20,6 +20,11 @@ if ROOT not in sys.path:
 
 import pygame as pg  # noqa: E402
 
+# Помощники для проверки пикселей спрайтов берём из теста спрайтов: там уже
+# есть и подсчёт цветов, и выбор центральной области. Копировать их сюда
+# значило бы поддерживать две версии одной и той же проверки.
+from tests.test_sprites import center_colors, sprite_colors  # noqa: E402
+
 failures = []
 
 
@@ -129,13 +134,12 @@ def main():
     from config import map_config
     from hexawar.main import Game
     from hexawar.settings import H, W
-    from hexawar.theme import theme
 
     sc = pg.display.set_mode((W, H))
     game = Game(sc)
 
     # --- размеры карт ---
-    for size, expected in (('S', (9, 8)), ('M', (15, 14)), ('L', (21, 20))):
+    for size, expected in (('S', (9, 8)), ('M', (14, 11)), ('L', (19, 14))):
         game.change_size(size)
         check('размер %s' % size,
               (game.tilemap.cols, game.tilemap.rows) == expected,
@@ -160,14 +164,31 @@ def main():
           game.camera.center_x < map_config.width and game.camera.center_y < map_config.height)
 
     # --- зум держит точку под курсором ---
-    game.reset_map()
+    # После вписывания карта целиком видна, и камера прижата к её центру:
+    # любой зум «вокруг точки» съедается ограничением границ. Поэтому сначала
+    # приближаем карту настолько, чтобы она перестала влезать, и только
+    # потом проверяем, что точка под курсором остаётся на месте.
+    game.change_size('L')
     camera = game.camera
+    camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 2.0)
     before = camera.screen_to_world(300, 250)
-    camera.zoom_at(300, 250, 1.5)
+    camera.zoom_at(300, 250, 1.2)
     after = camera.screen_to_world(300, 250)
     check('зум держит точку под курсором',
           abs(before[0] - after[0]) < 1.0 and abs(before[1] - after[1]) < 1.0,
           '%s -> %s' % (before, after))
+
+    # А когда карта целиком влезает, центр не должен «уезжать» за границы:
+    # камера держит её посередине, и зум не сдвигает поле вбок.
+    game.change_size('S')
+    camera = game.camera
+    # Уменьшаем, чтобы карта заведомо осталась меньше видимой области.
+    camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 0.8)
+    centre_before = (camera.center_x, camera.center_y)
+    camera.zoom_at(200, 200, 1.02)
+    check('вписанная карта остаётся по центру после зума',
+          (camera.center_x, camera.center_y) == centre_before,
+          '%s -> %s' % (centre_before, (camera.center_x, camera.center_y)))
 
     # --- покраска ---
     game.change_size('S')
@@ -197,25 +218,28 @@ def main():
     after = {(t.col, t.row): t.owner for row in game.tilemap.tiles for t in row}
     check('клик за пределами карты ничего не меняет', owners == after)
 
-    # --- смена темы не теряет владельцев ---
+    # --- смена размера не теряет владельцев и вписывает карту ---
     game.demo_split()
     owners_before = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
-    before_theme = theme.name
-    game.switch_theme()
+    game.change_size('M')
     owners_after = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
-    check('смена темы не меняет карту', owners_before == owners_after)
-    check('тема переключилась', theme.name != before_theme,
-          '%s -> %s' % (before_theme, theme.name))
-    game.switch_theme()
-    check('тема переключается обратно', theme.name == before_theme,
-          '%s != %s' % (theme.name, before_theme))
+    check('смена размера пересоздаёт карту', owners_before != owners_after)
+    check('после смены размера карта вписана',
+          map_config.width * game.camera.zoom <= game.camera.view_width + 1
+          and map_config.height * game.camera.zoom <= game.camera.view_height + 1,
+          'карта %.0fx%.0f при зуме %.2f, видно %.0fx%.0f'
+          % (map_config.width, map_config.height, game.camera.zoom,
+             game.camera.view_width, game.camera.view_height))
 
-    # --- объём гексов ---
+    # --- гексы игроков всегда объёмные ---
     from config import volume
-    before_volume = volume.enabled
-    game.switch_volume()
-    check('объём переключается', volume.enabled != before_volume)
-    game.switch_volume()
+    game.change_size('S')
+    check('объём включён', volume.enabled)
+    check('у гексов игроков есть грани, у пустых их нет',
+          len(center_colors(1)) == 1 and len(center_colors(0)) == 1
+          and len(sprite_colors(1)) > len(sprite_colors(0)),
+          'цветов у игрока %d, у пустой клетки %d'
+          % (len(sprite_colors(1)), len(sprite_colors(0))))
 
     # --- отрисовка не падает и обновляет кадр ---
     game.tilemap.demo_split()

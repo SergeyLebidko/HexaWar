@@ -93,7 +93,7 @@ class Showcase(Layer):
         self.surface.blit(title, title.get_rect(center=(card.centerx, card.y + 44)))
 
         hint = fonts.medium(15).render(
-            'F2 — закрыть   ·   колесо — объёмные/плоские',
+            'F2 или Esc — закрыть',
             True, theme['text_secondary'])
         self.surface.blit(hint, hint.get_rect(center=(card.centerx, card.y + 76)))
 

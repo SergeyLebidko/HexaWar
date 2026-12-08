@@ -146,19 +146,24 @@ class MarkerSpriteTest(unittest.TestCase):
     def test_edge_added_only_when_marker_blends(self):
         """Обводка появляется только там, где маркер сливается с клеткой.
 
-        На песочной пустой клетке контраст большой — обводка не нужна.
-        На чёрном гексе тёмный маркер пропал бы — ему добавляется светлый край.
+        Проверяются все сочетания: белые точки на пустой клетке и белом
+        гексе, чёрные на пустой и чёрном. Обводка нужна только двум
+        последним случаям — там маркер пропал бы без неё. На пустой клетке
+        контраст достаточный, и лишний контур только пачкает маркер.
         """
-        on_sand = cache.zone_sprite(3, 0)
-        on_black = cache.zone_sprite(3, 1)
-        on_white = cache.zone_sprite(-3, 2)
-
-        self.assertNotIn(theme['paper'], colors_of(on_sand),
-                         'на песочной клетке лишняя обводка у чёрных точек')
-        self.assertIn(theme['paper'], colors_of(on_black),
-                      'тёмные точки на чёрном гексе без светлой обводки')
-        self.assertIn(theme['ink'], colors_of(on_white),
-                      'светлые точки на светлом гексе без тёмной обводки')
+        cases = (
+            ('чёрные на пустой', cache.zone_sprite(2, 0), theme['paper'], False),
+            ('белые на пустой', cache.zone_sprite(-2, 0), theme['ink'], False),
+            ('чёрные на чёрном', cache.zone_sprite(2, 1), theme['paper'], True),
+            ('белые на белом', cache.zone_sprite(-2, 2), theme['ink'], True),
+        )
+        for name, sprite, edge_color, expected in cases:
+            has_edge = edge_color in colors_of(sprite)
+            self.assertEqual(
+                has_edge, expected,
+                '%s: обводка %s, ожидалась %s'
+                % (name, 'есть' if has_edge else 'нет',
+                   'есть' if expected else 'нет'))
 
     def test_markers_scale_with_zoom(self):
         """Маркеры масштабируются вместе с зумом."""

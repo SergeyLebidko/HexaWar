@@ -69,8 +69,12 @@ def control_progress(influence, tilemap, owner):
 
 
 def _score_with(influence, tilemap, owner):
-    """Очки игрока через готовую карту влияния."""
-    return scoring.score_with(tilemap, influence, owner)
+    """Итоговые очки игрока через готовую карту влияния.
+
+    Берётся только сумма: ИИ сравнивает варианты одним числом, разбивка
+    на гексы и звёзды ему не нужна.
+    """
+    return scoring.score_with(tilemap, influence, owner).total
 
 
 def evaluate_move(tilemap, col, row, owner):

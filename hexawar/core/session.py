@@ -123,8 +123,16 @@ class Session:
     # --- итоги ---------------------------------------------------------
 
     def points(self):
-        """Очки обоих игроков по текущему полю."""
+        """Разбивка очков обоих игроков по текущему полю.
+
+        Возвращает Score на каждую сторону: интерфейсу нужна разбивка
+        («22 гекса + 18 звёзд»), а не одно число.
+        """
         return scoring.scores(self.tilemap)
+
+    def point_totals(self):
+        """Итоговые очки сторон одним числом — для панели и сравнения."""
+        return scoring.totals(self.tilemap)
 
     def winner(self):
         """Победитель (1, 2 или 0 при ничьей) на момент вызова."""
@@ -132,9 +140,9 @@ class Session:
 
     def summary(self):
         """Данные для карточки результатов."""
-        points = self.points()
         return {
-            'points': points,
+            'points': self.points(),
+            'totals': self.point_totals(),
             'winner': self.winner(),
             'reason': self.finish_reason,
             'moves': dict(self.moves),

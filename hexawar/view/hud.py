@@ -36,7 +36,9 @@ class Hud(Layer):
         self.counts = {0: 0, 1: 0, 2: 0}
         self.hint = ''
         self.current = WHITE
-        self.points = {WHITE: 0, BLACK: 0}
+        # Разбивка очков: Score с числом гексов и звёзд на каждую сторону.
+        from hexawar.core.scoring import Score
+        self.points = {WHITE: Score(), BLACK: Score()}
         self.move_number = 1
         self.limit = 0
         self.over = False
@@ -92,12 +94,14 @@ class Hud(Layer):
     def set_session(self, current, points, move_number, limit, over):
         """Обновляет состояние партии на панели.
 
-        move_number — сколько ходов сделал тот, чей сейчас ход: именно это
-        число игроку интересно видеть против лимита.
+        points — разбивка очков (Score) на каждую сторону: панель показывает
+        и гексы, и звёзды, чтобы игрок видел, откуда взялось число.
+        move_number — сколько ходов сделал тот, чей сейчас ход.
         """
-        state = (current, dict(points), move_number, limit, over)
-        marker = (self.current, dict(self.points), self.move_number,
-                  self.limit, self.over)
+        state = (current, points.get(BLACK), points.get(WHITE),
+                 move_number, limit, over)
+        marker = (self.current, self.points.get(BLACK), self.points.get(WHITE),
+                  self.move_number, self.limit, self.over)
         if state == marker:
             return
         self.current = current
@@ -165,17 +169,56 @@ class Hud(Layer):
         self.surface.blit(move, move.get_rect(midleft=(x, center_y)))
         x += move.get_width() + 20
 
-        score = fonts.medium(14).render(
-            'Белые %d · Чёрные %d' % (self.points.get(WHITE, 0),
-                                      self.points.get(BLACK, 0)),
-            True, theme['text_secondary'])
-        self.surface.blit(score, score.get_rect(midleft=(x, center_y)))
-        x += score.get_width() + 20
+        # Счёт с разбивкой: видно, сколько дали гексы и сколько звёзды.
+        # Подпись о влиянии здесь не нужна: влияние и так видно по точкам
+        # и звёздам в клетках, а место в строке дорого.
+        self._draw_score(x, center_y)
 
-        if self.hint:
-            hint = fonts.medium(14).render(self.hint, True,
-                                           theme['text_primary'])
-            self.surface.blit(hint, hint.get_rect(midleft=(x, center_y)))
+    def _draw_score(self, x, center_y):
+        """Счёт обеих сторон с иконками вместо арифметики.
+
+        Слева направо для каждой стороны: метка фракции, иконка гекса и
+        очки за гексы, иконка звезды и очки за звёзды, итог. Иконка
+        показывает, откуда очки, а число рядом — сразу очки, а не штуки:
+        игроку важен вклад в счёт, а не количество звёзд.
+        """
+        from hexawar.view.widgets import icon_image
+
+        # Метка, иконка и число — три элемента с одинаковыми отступами.
+        icon_gap = 4
+        item_gap = 14
+        section_gap = 44
+
+        for index, side in enumerate((WHITE, BLACK)):
+            score = self.points.get(side)
+            if score is None:
+                continue
+            if index:
+                x += section_gap
+
+            # Метка фракции — маленький квадрат её цвета.
+            swatch = pg.Rect(x, center_y - 7, 14, 14)
+            pg.draw.rect(self.surface, theme.tile_fill(side), swatch,
+                         border_radius=4)
+            pg.draw.rect(self.surface, theme['seam'], swatch, width=1,
+                         border_radius=4)
+            x = swatch.right + item_gap
+
+            muted = theme['text_secondary']
+            for icon_name, points in (('hex', score.hex_points),
+                                      ('star', score.star_points)):
+                icon = icon_image(icon_name, 14, muted)
+                self.surface.blit(icon, icon.get_rect(midleft=(x, center_y)))
+                x += 14 + icon_gap
+                value = fonts.medium(14).render(str(points), True, muted)
+                self.surface.blit(value, value.get_rect(midleft=(x, center_y)))
+                x += value.get_width() + item_gap
+
+            # Итог: выделен цветом основного текста.
+            total = fonts.semibold(15).render(str(score.total), True,
+                                              theme['text_primary'])
+            self.surface.blit(total, total.get_rect(midleft=(x, center_y)))
+            x += total.get_width()
 
     def _draw_stats(self):
         """Счётчики справа на панели."""

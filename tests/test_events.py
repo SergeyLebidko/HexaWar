@@ -150,7 +150,7 @@ def main():
           not any('Витрина' in label for label in hud_buttons),
           str(list(hud_buttons)))
 
-    # --- подсказка о влиянии ---
+    # --- наведение не пишет подсказку о влиянии ---
     start_game(game, 'S')
     from hexawar.core.hexgrid import neighbors as hex_neighbors
     for cell in hex_neighbors(3, 3):
@@ -159,12 +159,15 @@ def main():
     game.renderer.draw()
     cx, cy = screen_of(game, 3, 3)
     move(game, (int(cx), int(cy)))
-    check('подсказка показывает влияние',
-          'белые' in game.hud.hint and 'контроль' in game.hud.hint,
-          'подсказка: %r' % game.hud.hint)
+    check('наведение не засоряет строку подсказкой о влиянии',
+          game.hud.hint == '', 'подсказка: %r' % game.hud.hint)
 
-    move(game, (700, 20))
-    check('на панели подсказка очищается', game.hud.hint == '',
+    # А вот ошибка хода показана быть обязана: иначе клик «не срабатывает»
+    # без объяснений.
+    occupied = hex_neighbors(3, 3)[0]
+    game.session.current = game.human_side
+    game._human_move(*occupied)
+    check('запрещённый ход объясняет причину', game.hud.hint != '',
           'подсказка: %r' % game.hud.hint)
 
     # --- прокрутка и зум ---

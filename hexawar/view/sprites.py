@@ -167,18 +167,28 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
     return layer.convert_alpha()
 
 
-def _dot_positions(count, radius):
+def _dot_positions(count, radius, dot=4):
     """Точки силы: при двух — горизонтально, дальше — по кругу.
 
     Горизонтальная пара читается как «два», вертикальная — как двоеточие и
     путается с продолжением линии. Поэтому двойку ставим боком.
+
+    Для двойки разнос считается от размера самой точки, а не от радиуса
+    клетки: иначе на крупном гексе точки оказывались далеко друг от друга
+    и пара читалась как глаза. Для остальных количеств важен круг — там
+    позиции по-прежнему привязаны к радиусу.
     """
     if count <= 0:
         return []
     if count == 1:
         return [(0.0, 0.0)]
     if count == 2:
-        return [(-radius, 0.0), (radius, 0.0)]
+        # spread — смещение каждой точки от центра, поэтому расстояние
+        # между ними вдвое больше. 1.15 диаметра — точки стоят вплотную,
+        # но не слипаются: пара читается как «два», а не как два отдельных
+        # маркера по краям клетки.
+        spread = dot * 1.15
+        return [(-spread, 0.0), (spread, 0.0)]
     positions = []
     for index in range(count):
         angle = 2 * math.pi * index / count - math.pi / 2
@@ -246,7 +256,7 @@ def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
     count = min(6, abs(net))
     marker_radius = radius * 0.30
     dot = max(3, int(round(4.0 * scale)))
-    for dx, dy in _dot_positions(count, marker_radius):
+    for dx, dy in _dot_positions(count, marker_radius, dot):
         pos = (int(cx + dx), int(cy + dy))
         if edge:
             pg.draw.circle(layer, edge, pos, dot + max(1, int(round(2 * scale))))

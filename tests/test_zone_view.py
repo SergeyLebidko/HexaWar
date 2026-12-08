@@ -97,6 +97,28 @@ class MarkerSpriteTest(unittest.TestCase):
             self.assertAlmostEqual(dots / spot, net, delta=net * 0.5,
                                    msg='при силе %d не %d точек' % (net, net))
 
+    def test_pair_of_dots_is_compact(self):
+        """Две точки стоят близко — читаются как пара, а не как «глаза».
+
+        Разнос двойки считается от диаметра самой точки, а не от радиуса
+        клетки: иначе на крупном гексе точки уезжали к краям и пара
+        распадалась на два отдельных маркера.
+        """
+        from hexawar.view.sprites import _dot_positions
+
+        for dot in (3, 4, 8):
+            left, right = _dot_positions(2, 20.0, dot)
+            spread = right[0] - left[0]
+            self.assertAlmostEqual(left[1], 0.0)
+            self.assertAlmostEqual(right[1], 0.0)
+            self.assertLess(
+                spread, dot * 4,
+                'при точке %d px разнос %0.1f — пара распалась'
+                % (dot, spread))
+            self.assertGreater(
+                spread, dot * 1.5,
+                'при точке %d px точки слиплись' % dot)
+
     def test_controlled_tile_has_star(self):
         """Под контролем рисуется звезда, а не точки."""
         sprite = cache.zone_sprite(5, 0)

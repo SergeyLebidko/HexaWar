@@ -288,12 +288,12 @@ class Game:
             self.hud.set_hint('')
             return
 
+        # Подсказку о влиянии не показываем: она и так видна по точкам и
+        # звёздам в клетках, а строка нужна для сообщений о запрещённом ходе.
+        # Сообщение снимается при новом наведении, иначе оно залипает.
+        self.hud.set_hint('')
         cell = self._tile_under(event.pos)
         self.mapview.set_hover(cell)
-        if cell is None:
-            self.hud.set_hint('')
-        else:
-            self.hud.set_hint(rules.describe(self.mapview.zones, cell))
 
     def _blocked(self):
         """Перекрыт ли доступ к карте открытым экраном."""

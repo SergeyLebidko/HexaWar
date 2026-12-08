@@ -24,8 +24,8 @@ TITLES = {
 class ResultScreen(Layer):
     """Карточка итогов партии."""
 
-    CARD_WIDTH = 470
-    CARD_HEIGHT = 330
+    CARD_WIDTH = 520
+    CARD_HEIGHT = 440
 
     def __init__(self, sc):
         Layer.__init__(self, sc)
@@ -88,27 +88,48 @@ class ResultScreen(Layer):
                                                           card.y + 90)))
 
         points = self.summary.get('points', {})
-        self._draw_row(card, card.y + 150, 'Белые', points.get(WHITE, 0),
-                       'white')
-        self._draw_row(card, card.y + 200, 'Чёрные', points.get(BLACK, 0),
-                       'black')
+        self._draw_table(card, card.y + 134, WHITE, 'Белые', points.get(WHITE))
+        self._draw_table(card, card.y + 236, BLACK, 'Чёрные', points.get(BLACK))
 
         self.button.draw(self.surface)
 
-    def _draw_row(self, card, y, name, points, side):
-        """Строка счёта: название стороны и очки.
+    def _draw_table(self, card, top, owner, name, score):
+        """Блок одной стороны: заголовок и разбивка «гексы / звёзды / всего».
 
-        Цветная метка слева повторяет цвет гексов на поле, чтобы не
-        приходилось сверяться с подписью.
+        Разбивка объясняет правило без чтения документации: видно, что дали
+        гексы, что звёзды и как из этого получился итог.
         """
-        fill = theme.tile_fill(WHITE if side == 'white' else BLACK)
-        marker = pg.Rect(card.x + 60, y - 12, 24, 24)
-        pg.draw.rect(self.surface, fill, marker, border_radius=6)
+        from hexawar.core.scoring import HEX_POINTS, STAR_POINTS, Score
+
+        if score is None:
+            score = Score()
+        left = card.x + 40
+        right = card.right - 40
+
+        # Метка цвета фракции и название.
+        fill = theme.tile_fill(owner)
+        marker = pg.Rect(left, top, 18, 18)
+        pg.draw.rect(self.surface, fill, marker, border_radius=5)
         pg.draw.rect(self.surface, theme['seam'], marker, width=1,
-                     border_radius=6)
+                     border_radius=5)
+        header = fonts.semibold(17).render(name, True, theme['text_primary'])
+        self.surface.blit(header, header.get_rect(midleft=(left + 28,
+                                                           top + 9)))
 
-        label = fonts.medium(19).render(name, True, theme['text_primary'])
-        self.surface.blit(label, label.get_rect(midleft=(card.x + 98, y)))
+        total = fonts.bold(26).render(str(score.total), True,
+                                      theme['text_primary'])
+        self.surface.blit(total, total.get_rect(midright=(right, top + 10)))
 
-        value = fonts.bold(26).render(str(points), True, theme['text_primary'])
-        self.surface.blit(value, value.get_rect(midright=(card.right - 60, y)))
+        muted = theme['text_secondary']
+        row_y = top + 34
+        row = fonts.medium(14).render(
+            'гексы %d × %d = %d' % (score.hexes, HEX_POINTS,
+                                    score.hex_points), True, muted)
+        self.surface.blit(row, row.get_rect(topleft=(left + 28, row_y)))
+
+        stars = fonts.medium(14).render(
+            'звёзды %d × %d = %d' % (score.stars, STAR_POINTS,
+                                     score.star_points), True, muted)
+        self.surface.blit(stars, stars.get_rect(topleft=(left + 28, row_y + 20)))
+
+

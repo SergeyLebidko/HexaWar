@@ -167,58 +167,85 @@ class Hud(Layer):
             'ход %d из %d' % (self.move_number, self.limit),
             True, theme['text_secondary'])
         self.surface.blit(move, move.get_rect(midleft=(x, center_y)))
-        x += move.get_width() + 20
 
         # Счёт с разбивкой: видно, сколько дали гексы и сколько звёзды.
-        # Подпись о влиянии здесь не нужна: влияние и так видно по точкам
-        # и звёздам в клетках, а место в строке дорого.
-        self._draw_score(x, center_y)
+        # Блоки стоят по центру панели, чтобы не смещаться вместе с длиной
+        # подписи хода: счёт — главная информация строки, и его место
+        # должно быть постоянным.
+        self._draw_score_centered(center_y)
 
-    def _draw_score(self, x, center_y):
-        """Счёт обеих сторон с иконками вместо арифметики.
+    # Отступы внутри блока стороны и между блоками. Между сторонами
+    # промежуток заметно больше: иначе два блока сливаются в один список
+    # чисел, и непонятно, где чей счёт.
+    SCORE_ICON_GAP = 4
+    SCORE_ITEM_GAP = 14
+    SCORE_SECTION_GAP = 48
 
-        Слева направо для каждой стороны: метка фракции, иконка гекса и
-        очки за гексы, иконка звезды и очки за звёзды, итог. Иконка
-        показывает, откуда очки, а число рядом — сразу очки, а не штуки:
-        игроку важен вклад в счёт, а не количество звёзд.
+    def _draw_score_centered(self, center_y):
+        """Рисует счёт обеих сторон по центру панели.
+
+        Ширина блоков сначала измеряется, потом они рисуются от общей
+        середины: иначе счёт съезжал бы вслед за длиной подписи хода.
+        """
+        sides = [side for side in (WHITE, BLACK) if side in self.points]
+        if not sides:
+            return
+
+        widths = [self._draw_side_score(side, 0, center_y, draw=False)
+                  for side in sides]
+        total_width = sum(widths) + self.SCORE_SECTION_GAP * (len(sides) - 1)
+        x = (W - int(total_width)) // 2
+
+        for index, side in enumerate(sides):
+            if index:
+                x += self.SCORE_SECTION_GAP
+            drawn = self._draw_side_score(side, x, center_y, draw=True)
+            x += drawn
+
+    def _draw_side_score(self, side, x, center_y, draw=True):
+        """Блок счёта одной стороны; возвращает его ширину.
+
+        При draw=False только измеряет: ширины берутся из тех же отрисованных
+        строк и иконок, поэтому измерение и рисование не могут разойтись.
         """
         from hexawar.view.widgets import icon_image
 
-        # Метка, иконка и число — три элемента с одинаковыми отступами.
-        icon_gap = 4
-        item_gap = 14
-        section_gap = 44
+        score = self.points.get(side)
+        if score is None:
+            return 0
 
-        for index, side in enumerate((WHITE, BLACK)):
-            score = self.points.get(side)
-            if score is None:
-                continue
-            if index:
-                x += section_gap
+        start = x
+        item_gap = self.SCORE_ITEM_GAP
+        muted = theme['text_secondary']
 
-            # Метка фракции — маленький квадрат её цвета.
-            swatch = pg.Rect(x, center_y - 7, 14, 14)
+        # Метка фракции — маленький квадрат её цвета.
+        swatch = pg.Rect(x, center_y - 7, 14, 14)
+        if draw:
             pg.draw.rect(self.surface, theme.tile_fill(side), swatch,
                          border_radius=4)
             pg.draw.rect(self.surface, theme['seam'], swatch, width=1,
                          border_radius=4)
-            x = swatch.right + item_gap
+        x = swatch.right + item_gap
 
-            muted = theme['text_secondary']
-            for icon_name, points in (('hex', score.hex_points),
-                                      ('star', score.star_points)):
-                icon = icon_image(icon_name, 14, muted)
+        for icon_name, points in (('hex', score.hex_points),
+                                  ('star', score.star_points)):
+            icon = icon_image(icon_name, 14, muted)
+            if draw:
                 self.surface.blit(icon, icon.get_rect(midleft=(x, center_y)))
-                x += 14 + icon_gap
-                value = fonts.medium(14).render(str(points), True, muted)
+            x += 14 + self.SCORE_ICON_GAP
+            value = fonts.medium(14).render(str(points), True, muted)
+            if draw:
                 self.surface.blit(value, value.get_rect(midleft=(x, center_y)))
-                x += value.get_width() + item_gap
+            x += value.get_width() + item_gap
 
-            # Итог: выделен цветом основного текста.
-            total = fonts.semibold(15).render(str(score.total), True,
-                                              theme['text_primary'])
+        # Итог: выделен цветом основного текста.
+        total = fonts.semibold(15).render(str(score.total), True,
+                                          theme['text_primary'])
+        if draw:
             self.surface.blit(total, total.get_rect(midleft=(x, center_y)))
-            x += total.get_width()
+        x += total.get_width()
+
+        return x - start
 
     def _draw_stats(self):
         """Счётчики справа на панели."""

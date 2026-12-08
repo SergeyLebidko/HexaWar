@@ -150,6 +150,42 @@ def main():
           not any('Витрина' in label for label in hud_buttons),
           str(list(hud_buttons)))
 
+    # --- счёт стоит по центру панели ---
+    # Место счёта не должно зависеть от длины чисел: строку перерисовывают
+    # каждый ход, и «прыгающий» счёт отвлекает.
+    from hexawar.core.scoring import Score
+    from hexawar.settings import W as SCREEN_W
+    from hexawar.view.hud import Hud as HudClass
+
+    probe = HudClass(game.sc)
+    centres = []
+    for points in ({2: Score(0, 0), 1: Score(0, 0)},
+                   {2: Score(12, 9), 1: Score(87, 66)}):
+        canvas = pg.Surface((SCREEN_W, 120), pg.SRCALPHA)
+        canvas.fill((0, 0, 0, 0))
+        probe.surface = canvas
+        widths = [probe._draw_side_score(side, 0, 33, draw=False)
+                  for side in (2, 1)]
+        total = sum(widths) + probe.SCORE_SECTION_GAP
+        start = (SCREEN_W - total) // 2
+        probe._draw_side_score(2, start, 33, draw=True)
+        probe._draw_side_score(1, start + widths[0] + probe.SCORE_SECTION_GAP,
+                               33, draw=True)
+        xs = [x for x in range(SCREEN_W) for y in range(20, 46)
+              if canvas.get_at((x, y))[3] > 100]
+        centres.append((min(xs) + max(xs)) / 2)
+
+    check('блоки счёта стоят по центру панели',
+          all(abs(centre - SCREEN_W / 2) <= 2 for centre in centres),
+          'центры: %s, панель %d' % (centres, SCREEN_W / 2))
+    check('место счёта не зависит от длины чисел',
+          abs(centres[0] - centres[1]) <= 1,
+          'центры: %s' % (centres,))
+    check('между сторонами зазор больше внутреннего',
+          probe.SCORE_SECTION_GAP > probe.SCORE_ITEM_GAP * 2,
+          'зазор %d против %d'
+          % (probe.SCORE_SECTION_GAP, probe.SCORE_ITEM_GAP))
+
     # --- наведение не пишет подсказку о влиянии ---
     start_game(game, 'S')
     from hexawar.core.hexgrid import neighbors as hex_neighbors

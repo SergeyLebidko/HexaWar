@@ -29,7 +29,6 @@ from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
 from hexawar.settings import W, H  # noqa: E402
-from hexawar.view.showcase import Showcase  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
 from hexawar.core.tilemap import TileMap  # noqa: E402
 from hexawar.view.background import Background  # noqa: E402
@@ -48,12 +47,11 @@ def build(size='S'):
     view = MapView(sc, tilemap, camera)
     hud = Hud(sc)
     hud.set_stats(camera.zoom, tilemap.counts(), 60)
-    hud.set_owner(1)
-    showcase = Showcase(sc)
+    hud.set_session(2, {1: 0, 2: 0}, 1, 25, False)
     background = Background(sc)
-    renderer = Renderer(sc, background, [view, hud, showcase])
+    renderer = Renderer(sc, background, [view, hud])
     renderer.draw()
-    return sc, view, hud, showcase, renderer
+    return sc, view, hud, renderer
 
 
 def save(sc, name):
@@ -65,7 +63,7 @@ def save(sc, name):
 def main():
     pg.init()
 
-    sc, view, hud, showcase, renderer = build('S')
+    sc, view, hud, renderer = build('S')
     save(sc, 'smoke-small.png')
 
     # Наведение: подсветка должна появиться без полной перерисовки.
@@ -73,17 +71,12 @@ def main():
     renderer.draw()
     save(sc, 'smoke-hover.png')
 
-    sc, view, hud, showcase, renderer = build('M')
+    sc, view, hud, renderer = build('M')
     save(sc, 'smoke-medium.png')
 
-    sc, view, hud, showcase, renderer = build('L')
+    sc, view, hud, renderer = build('L')
     save(sc, 'smoke-large.png')
 
-    sc, view, hud, showcase, renderer = build('S')
-    showcase.toggle()
-    renderer.invalidate_all()
-    renderer.draw()
-    save(sc, 'smoke-showcase.png')
 
     pg.quit()
     print('ok')

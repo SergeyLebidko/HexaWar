@@ -1,24 +1,32 @@
 """Игровой цикл.
 
-Окно, обработка ввода и переключение режимов. Логика карты не знает про
-pygame, поэтому здесь только связывание: камера, карта, HUD и витрина.
-Правила игры появятся в отдельных модулях и будут вызываться из этого же
-цикла, не меняя его структуру.
+Окно, обработка ввода и переключение режимов. Логика партии живёт в
+core/session.py и не знает про pygame, поэтому здесь только связывание:
+камера, карта, HUD, экраны и таймер хода компьютера.
+
+Порядок партии: экран выбора размера → игра. Ходят по очереди, первыми
+белые (игрок), чёрными играет компьютер. Клик по клетке — ход; после него
+компьютер думает короткую паузу, чтобы его ход было видно.
 """
 import pygame as pg
 
+from hexawar.core import ai
 from hexawar.core import influence as influence_core
 from hexawar.core import rules
+from hexawar.core import scoring
+from hexawar.core.influence import BLACK, WHITE
+from hexawar.core.session import MOVE_LIMITS, Session
+from hexawar.core.tilemap import TileMap
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
-from config import map_config, load_preferences, save_preferences
 from hexawar.view.hud import HUD_HEIGHT, Hud
 from hexawar.view.mapview import MapView
 from hexawar.view.renderer import Renderer
+from hexawar.view.result_screen import ResultScreen
+from hexawar.view.start_screen import StartScreen
 from hexawar.settings import FPS, H, W, WINDOW_TITLE
-from hexawar.view.showcase import Showcase
 from hexawar.view.sprites import cache
-from hexawar.core.tilemap import TileMap
+from config import map_config, load_preferences, save_preferences
 
 # С каким шагом двигается камера при удержании клавиш. Значение в пикселях
 # экрана: при любом зуме карта едет с одинаковой скоростью под рукой.
@@ -26,6 +34,15 @@ PAN_SPEED = 9
 
 # Во сколько раз меняется масштаб за один щелчок колеса.
 ZOOM_STEP = 1.12
+
+# Сколько миллисекунд «думает» компьютер. Пауза нужна не для расчётов
+# (перебор занимает десятые доли секунды), а чтобы игрок заметил ход.
+AI_DELAY_MS = 350
+
+# Стороны по умолчанию: человек играет белыми. Сторону можно поменять на
+# экране новой партии — тогда эти значения переопределяются на объекте игры.
+HUMAN = WHITE
+COMPUTER = BLACK
 
 
 def apply_saved_preferences():
@@ -44,13 +61,7 @@ def store_preferences():
 
 
 class Game:
-    """Состояние окна и связка слоёв.
-
-    Класс появился вместо замыканий: при добавлении правил и меню локальные
-    переменные функции стало бы невозможно расширять, а тестировать — тем
-    более. Здесь всё состояние собрано в одном месте, а run() остаётся
-    тонкой обёрткой над циклом.
-    """
+    """Состояние окна и связка слоёв."""
 
     def __init__(self, sc):
         self.sc = sc
@@ -62,29 +73,53 @@ class Game:
         self.mapview = MapView(sc, self.tilemap, self.camera)
         self.hud = Hud(sc)
         self.camera.set_viewport(*self.hud.viewport)
-        self.showcase = Showcase(sc)
+        self.start_screen = StartScreen(sc)
+        self.result_screen = ResultScreen(sc)
         self.background = Background(sc)
         self.renderer = Renderer(sc, self.background,
-                                 [self.mapview, self.hud, self.showcase])
+                                 [self.mapview, self.hud,
+                                  self.start_screen, self.result_screen])
 
-        self.paint_owner = 1
-        self.painting = False
+        self.session = None
+        # За кого играет человек; компьютер получает другую сторону.
+        self.human_side = HUMAN
+        self.computer_side = COMPUTER
         self.dragging = False
         self.keys = set()
-        self._pending_paint = None
+        # Сколько миллисекунд осталось до ответного хода компьютера.
+        self._ai_delay = 0
 
         self.reset_map(initial=True)
 
-    # --- карта ---------------------------------------------------------
+    # --- партия --------------------------------------------------------
+
+    def new_game(self, size, human_side=None):
+        """Начинает новую партию выбранного размера.
+
+        human_side — за кого играет человек; компьютер получает другую
+        сторону. Белые всегда ходят первыми, поэтому если человек выбрал
+        чёрных, первый ход делает компьютер.
+        """
+        if human_side in (BLACK, WHITE):
+            self.human_side = human_side
+        self.computer_side = BLACK if self.human_side == WHITE else WHITE
+        if not map_config.set_size(size):
+            return
+        cache.clear()
+        self.reset_map()
+        self.session = Session(self.tilemap,
+                              limit=MOVE_LIMITS.get(size, MOVE_LIMITS['M']))
+        self.start_screen.close()
+        self.result_screen.visible = False
+        self._ai_delay = 0
+        store_preferences()
+        self._sync_session()
+        self.renderer.invalidate_all()
+        # Если первым вдруг ходит компьютер — не ждём клика.
+        self._schedule_ai_if_needed()
 
     def reset_map(self, initial=False):
-        """Создаёт карту текущего размера и вписывает её в окно.
-
-        Карта любого размера при переключении показывается целиком: масштаб
-        подбирается так, чтобы поле вошло в видимую область. Игрок дальше
-        сам приближает нужный участок колесом. Это же касается большой карты:
-        увидеть поле целиком, а не кусок в масштабе 1:1, полезнее на старте.
-        """
+        """Создаёт карту текущего размера и вписывает её в окно."""
         self.tilemap = TileMap()
         width, height = map_config.width, map_config.height
         self.camera.set_map(width, height, fit=True)
@@ -94,17 +129,86 @@ class Game:
         if not initial:
             self.renderer.invalidate_all()
 
-    def change_size(self, size):
-        if size == map_config.size:
+    def _sync_session(self):
+        """Передаёт состояние партии в панель и на карту."""
+        session = self.session
+        if session is None:
             return
-        if not map_config.set_size(size):
+        self.refresh_influence()
+        points = session.points()
+        # Показываем ходы того, чья сейчас очередь: у сторон лимиты считаются
+        # независимо, и общий номер хода в партии путал бы.
+        current_moves = session.moves.get(session.current, 0) + 1
+        self.hud.set_session(session.current, points,
+                             min(current_moves, session.limit),
+                             session.limit, session.over)
+        self.hud.set_stats(self.camera.zoom, self.tilemap.counts(),
+                           self.clock.get_fps())
+        self.hud.refresh()
+
+    def _finish(self):
+        """Показывает итоги оконченной партии."""
+        self.hud.set_hint('')
+        self.result_screen.open(self.session.summary())
+        self.renderer.invalidate_all()
+
+    def _schedule_ai_if_needed(self):
+        """Ставит паузу перед ходом компьютера, если сейчас его очередь."""
+        session = self.session
+        if session is None or session.over:
             return
-        # Спрайты нарисованы под текущий радиус гекса; радиус постоянен, но
-        # кэш всё равно сбрасываем, чтобы настройки объёма и темы применились
-        # заново, если их меняли в другой сессии.
-        cache.clear()
-        self.reset_map()
-        store_preferences()
+        if session.current != self.computer_side:
+            return
+        self._ai_delay = AI_DELAY_MS
+
+    def _tick_ai(self, dt_ms):
+        """Отсчитывает паузу и делает ход компьютера."""
+        session = self.session
+        if session is None or session.over:
+            return
+        if session.current != self.computer_side:
+            self._ai_delay = 0
+            return
+        self._ai_delay -= dt_ms
+        if self._ai_delay > 0:
+            return
+        self._ai_delay = 0
+        self._computer_move()
+
+    def _computer_move(self):
+        session = self.session
+        move = ai.choose_move(self.tilemap, self.computer_side)
+        if move is None:
+            # Ходить некуда — пропускаем ход. Партия закончится сама,
+            # если пропуск случится и у игрока.
+            session.pass_turn()
+        else:
+            session.play(*move)
+        self._after_turn()
+
+    def _after_turn(self):
+        """Общие действия после любого хода: обновление и проверка конца."""
+        self._sync_session()
+        self.renderer.invalidate_all()
+        if self.session.over:
+            self._finish()
+        else:
+            self._schedule_ai_if_needed()
+
+    def _human_move(self, col, row):
+        """Ход игрока по клику."""
+        session = self.session
+        if session is None or session.over:
+            return
+        if session.current != self.human_side:
+            self.hud.set_hint('сейчас ход компьютера')
+            return
+        report = session.play(col, row)
+        if not report.ok:
+            self.hud.set_hint(report.reason)
+            return
+        self.hud.set_hint('')
+        self._after_turn()
 
     # --- ввод ----------------------------------------------------------
 
@@ -142,40 +246,31 @@ class Game:
 
     def _on_key_down(self, event):
         key = event.key
-        if key in (pg.K_ESCAPE,):
-            if self.showcase.visible:
-                self.showcase.close()
+        if key == pg.K_ESCAPE:
+            if self.result_screen.visible or self.start_screen.visible:
+                # Из карточки итогов Esc возвращает к выбору размера: так
+                # проще начать заново, чем искать кнопку.
+                self.result_screen.visible = False
+                self.start_screen.open()
+                self.renderer.invalidate_all()
+            elif self.session is not None and self.session.over:
+                self.start_screen.open()
                 self.renderer.invalidate_all()
             else:
                 self.quit()
             return
 
-        if key == pg.K_F2:
-            self.showcase.toggle()
-            self.renderer.invalidate_all()
-            return
-
-        if key == pg.K_g:
-            self.demo_split()
-            return
-
-        if key == pg.K_0:
-            self.set_owner(0)
-        elif key == pg.K_1:
-            self.set_owner(1)
-        elif key == pg.K_2:
-            self.set_owner(2)
-        elif key == pg.K_F5:
-            self.change_size('S')
-        elif key == pg.K_F6:
-            self.change_size('M')
-        elif key == pg.K_F7:
-            self.change_size('L')
-
     def _on_mouse_motion(self, event):
-        hud_changed = self.hud.set_hover(event.pos)
-        if hud_changed:
-            self.hud.refresh()
+        # Экраны перекрывают карту, поэтому наведение обрабатывается ими
+        # первыми — иначе подсветка кнопок «под» карточкой не работала бы.
+        for screen in (self.result_screen, self.start_screen):
+            if screen.visible:
+                if screen.set_hover(event.pos):
+                    return
+                break
+        else:
+            if self.hud.set_hover(event.pos):
+                self.hud.refresh()
 
         if self.dragging:
             self.camera.pan(-event.rel[0], -event.rel[1])
@@ -183,7 +278,7 @@ class Game:
             self.mapview.set_hover(None)
             return
 
-        if self.showcase.visible:
+        if self._blocked():
             return
 
         # Курсор над панелью не должен подсвечивать гекс: панель перекрывает
@@ -193,14 +288,6 @@ class Game:
             self.hud.set_hint('')
             return
 
-        if self.painting and self._pending_paint is not None:
-            # При быстром движении мыши события приходят реже, чем кадры, и
-            # линия между соседними точками рвётся. Закрашиваем все клетки
-            # на отрезке, чтобы «карандаш» не оставлял дыр.
-            tile = self._tile_under(event.pos)
-            self._paint_line(self._pending_paint, tile)
-            self._pending_paint = tile
-
         cell = self._tile_under(event.pos)
         self.mapview.set_hover(cell)
         if cell is None:
@@ -208,40 +295,39 @@ class Game:
         else:
             self.hud.set_hint(rules.describe(self.mapview.zones, cell))
 
+    def _blocked(self):
+        """Перекрыт ли доступ к карте открытым экраном."""
+        return self.start_screen.visible or self.result_screen.visible
+
     def _on_mouse_down(self, event):
-        # Клики по панели не должны начинать рисование на карте. Кнопки
-        # обрабатываются первыми, а остальная площадь панели перехватывается
-        # целиком: иначе нажатие на пустое место шапки красило верхний гекс.
-        #
-        # Это делается до проверки витрины: панель остаётся видимой поверх
-        # неё, и кнопкой «Витрина» экран должен закрываться так же, как
-        # открывается.
-        if event.pos[1] < HUD_HEIGHT:
-            if event.button == pg.BUTTON_LEFT:
-                action = self.hud.action_at(event.pos)
+        if event.button != pg.BUTTON_LEFT:
+            if event.button == pg.BUTTON_MIDDLE and not self._blocked():
+                self.dragging = True
+            return
+
+        # Экраны получают клик первыми: под ними карта, и без этого клик по
+        # карточке ставил бы гекс в клетку под ней.
+        for screen in (self.result_screen, self.start_screen):
+            if screen.visible:
+                action = screen.action_at(event.pos)
                 if action is not None:
                     self._run_action(action)
+                return
+
+        # Панель перехватывает клики целиком: иначе нажатие на пустое место
+        # шапки ставило бы гекс в верхнюю клетку.
+        if event.pos[1] < HUD_HEIGHT:
+            action = self.hud.action_at(event.pos)
+            if action is not None:
+                self._run_action(action)
             return
 
-        if self.showcase.visible:
-            return
-
-        if event.button == pg.BUTTON_LEFT:
-            self.painting = True
-            self._pending_paint = self._tile_under(event.pos)
-            self._paint(*event.pos)
-
-        elif event.button == pg.BUTTON_RIGHT:
-            self._erase(*event.pos)
-
-        elif event.button == pg.BUTTON_MIDDLE:
-            self.dragging = True
+        cell = self._tile_under(event.pos)
+        if cell is not None:
+            self._human_move(*cell)
 
     def _on_mouse_up(self, event):
-        if event.button == pg.BUTTON_LEFT:
-            self.painting = False
-            self._pending_paint = None
-        elif event.button == pg.BUTTON_MIDDLE:
+        if event.button == pg.BUTTON_MIDDLE:
             self.dragging = False
 
     def _on_wheel(self, event):
@@ -254,68 +340,22 @@ class Game:
 
     def _run_action(self, action):
         if isinstance(action, tuple) and action[0] == 'size':
-            self.change_size(action[1])
-        elif isinstance(action, tuple) and action[0] == 'owner':
-            self.set_owner(action[1])
-        elif action == 'demo':
-            self.demo_split()
-        elif action == 'clear':
-            self.tilemap.clear()
-            # Влияние пересчитывается обязательно: иначе зоны останутся от
-            # прежней расстановки, и поле покажет контроль над пустотой.
-            self.refresh_influence()
-            self._sync_stats()
-        elif action == 'showcase':
-            self.showcase.toggle()
+            self.start_screen.select_size(action[1])
+        elif isinstance(action, tuple) and action[0] == 'side':
+            self.start_screen.select_side(action[1])
+        elif action == 'start':
+            self.new_game(self.start_screen.selected,
+                          self.start_screen.human_side)
+        elif action == 'new_game':
+            # Из карточки итогов и из панели — сначала выбор размера.
+            self.result_screen.visible = False
+            self.start_screen.open()
             self.renderer.invalidate_all()
 
     # --- действия ------------------------------------------------------
 
     def _tile_under(self, pos):
         return self.mapview.tile_at_screen(pos)
-
-    def _paint(self, x, y):
-        tile = self._tile_under((x, y))
-        if tile is not None:
-            self._apply_paint(*tile)
-
-    def _erase(self, x, y):
-        tile = self._tile_under((x, y))
-        if tile is not None:
-            self._apply_paint(*tile, owner=0)
-
-    def _paint_line(self, start, end):
-        """Закрашивает отрезок между двумя клетками."""
-        from hexawar.core.hexgrid import line
-        if start is None or end is None:
-            return
-        for col, row in line(start, end):
-            self._apply_paint(col, row)
-
-    def _apply_paint(self, col, row, owner=None):
-        """Ставит или снимает гекс по правилам влияния.
-
-        Снятие (owner=0) правилами не ограничено: игрок всегда может стереть
-        свою клетку. Постановка идёт через rules.apply_placement, поэтому
-        запрет на чужой контроль и снятие окружённых гексов работают
-        одинаково для игрока и будущего ИИ.
-        """
-        owner = self.paint_owner if owner is None else owner
-        if owner == 0:
-            if self.tilemap.set_owner(col, row, 0):
-                self.refresh_influence()
-                self._sync_stats()
-            return
-
-        report = rules.apply_placement(self.tilemap, col, row, owner)
-        if not report.ok:
-            # Причина видна в панели: иначе клик просто «не срабатывает»
-            # без объяснений.
-            self.hud.set_hint(report.reason)
-            return
-        self.hud.set_hint('')
-        self.refresh_influence()
-        self._sync_stats()
 
     def refresh_influence(self):
         """Пересчитывает влияние и передаёт его отрисовке."""
@@ -328,17 +368,6 @@ class Game:
                            self.clock.get_fps())
         self.hud.refresh()
 
-    def set_owner(self, owner):
-        self.paint_owner = owner
-        self.hud.set_owner(owner)
-
-    def demo_split(self):
-        # Демо ставит владельцев напрямую, в обход правил: иначе мгновенное
-        # снятие половины гексов сделало бы кнопку бессмысленной.
-        self.tilemap.demo_split()
-        self.refresh_influence()
-        self._sync_stats()
-
     def quit(self):
         store_preferences()
         self.running = False
@@ -346,15 +375,16 @@ class Game:
     # --- цикл ----------------------------------------------------------
 
     def step(self):
-        """Один кадр: обработка ввода, прокрутка камеры, отрисовка."""
+        """Один кадр: обработка ввода, таймер компьютера, отрисовка."""
         for event in pg.event.get():
             self.handle_event(event)
 
+        self._tick_ai(self.clock.get_time())
         self._update_pan()
         self.renderer.draw()
 
     def _update_pan(self):
-        if self.showcase.visible:
+        if self._blocked():
             return
         dx = dy = 0
         if self.keys & {pg.K_LEFT, pg.K_a}:

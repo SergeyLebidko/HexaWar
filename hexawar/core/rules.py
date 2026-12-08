@@ -8,9 +8,9 @@
 
 * гекс влияет на шесть соседних клеток с силой 1;
 * перевес стороны — сумма её влияний минус влияния противника;
-* перевес 4 и больше означает контроль;
+* перевес 3 и больше означает контроль;
 * на контролируемую противником клетку ставить нельзя;
-* вражеский гекс на клетке, которую контролируют (перевес ≥ 4), снимается.
+* вражеский гекс на клетке, которую контролируют (перевес ≥ 3), снимается.
 """
 from hexawar.core.influence import BLACK, WHITE, influence_map
 
@@ -51,20 +51,61 @@ def _enemy(owner):
     return WHITE if owner == BLACK else BLACK
 
 
+def available_moves(tilemap, owner):
+    """Все клетки, куда игрок может поставить гекс.
+
+    Список нужен и правилам (если он пуст — ход пропускается), и ИИ, который
+    перебирает варианты. Влияние считается один раз на всё поле: при простом
+    переборе через can_place оно пересчитывалось бы на каждую клетку.
+    """
+    influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    enemy = _enemy(owner)
+    moves = []
+    for row, tiles in enumerate(tilemap.tiles):
+        for col, tile in enumerate(tiles):
+            if tile.owner:
+                continue
+            current = influence.get((col, row))
+            if current is not None and current.controlled_by(enemy):
+                continue
+            moves.append((col, row))
+    return moves
+
+
+def has_moves(tilemap, owner):
+    """Есть ли у игрока хоть один ход. Дешевле, чем строить весь список."""
+    influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    enemy = _enemy(owner)
+    for row, tiles in enumerate(tilemap.tiles):
+        for col, tile in enumerate(tiles):
+            if tile.owner:
+                continue
+            current = influence.get((col, row))
+            if current is None or not current.controlled_by(enemy):
+                return True
+    return False
+
+
 class Report:
     """Что изменилось после попытки постановки.
 
     Список изменённых клеток нужен отрисовке, а снятые и причина — панели:
     по ним видно, что произошло, без повторного разбора карты.
+
+    influence — карта влияния уже после хода. Передаётся, чтобы вызывающий
+    код не пересчитывал её заново: ИИ оценивает десятки ходов подряд, и
+    каждый пересчёт обходил бы всё поле.
     """
 
-    __slots__ = ('placed', 'removed', 'reason', 'changed')
+    __slots__ = ('placed', 'removed', 'reason', 'changed', 'influence')
 
-    def __init__(self, placed=None, removed=None, reason='', changed=None):
+    def __init__(self, placed=None, removed=None, reason='', changed=None,
+                 influence=None):
         self.placed = placed
         self.removed = removed or []
         self.reason = reason
         self.changed = changed or []
+        self.influence = influence
 
     @property
     def ok(self):
@@ -94,6 +135,9 @@ def apply_placement(tilemap, col, row, owner):
     Снятие вражеских гексов не каскадируется: снятие уменьшает влияние
     противника, а значит не может создать нового контроля. Это свойство
     модели, и оно проверяется тестом.
+
+    Карта влияния после хода возвращается в отчёте: её всё равно пришлось
+    посчитать, а вызывающему коду (ИИ, счёт) она нужна почти всегда.
     """
     allowed, reason = can_place(tilemap, col, row, owner)
     if not allowed:
@@ -115,8 +159,15 @@ def apply_placement(tilemap, col, row, owner):
             tilemap.set_owner(cell_col, cell_row, 0)
             removed.append((cell_col, cell_row))
 
+    if removed:
+        # Снятие меняет влияние, поэтому после него карта влияния считается
+        # заново. Случается это редко, так что лишний пересчёт редок.
+        influence = influence_map(tiles_of(tilemap), tilemap.cols,
+                                  tilemap.rows)
+
     changed = sorted(_affected(tilemap, [placed] + removed))
-    return Report(placed=placed, removed=removed, changed=changed)
+    return Report(placed=placed, removed=removed, changed=changed,
+                  influence=influence)
 
 
 def describe(influence, cell):

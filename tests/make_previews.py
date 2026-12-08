@@ -1,4 +1,6 @@
-"""Снимки для README: карта и витрина гексов.
+"""Снимки для README: карта и панель.
+
+Запуск:
 
     SDL_VIDEODRIVER=dummy python tests/make_previews.py
 """
@@ -22,7 +24,6 @@ from hexawar.view.camera import Camera  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
-from hexawar.view.showcase import Showcase  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
 
 OUT_DIR = os.path.join(ROOT, 'screenshots')
@@ -45,10 +46,9 @@ def build(size='M'):
     view = MapView(sc, tilemap, camera)
     hud = Hud(sc)
     hud.set_stats(camera.zoom, tilemap.counts(), 60)
-    hud.set_owner(1)
-    showcase = Showcase(sc)
-    renderer = Renderer(sc, Background(sc), [view, hud, showcase])
-    return sc, view, hud, showcase, renderer
+    hud.set_session(2, {1: 0, 2: 0}, 1, 40, False)
+    renderer = Renderer(sc, Background(sc), [view, hud])
+    return sc, view, hud, renderer
 
 
 def save(sc, name):
@@ -61,22 +61,17 @@ def main():
     pg.init()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    sc, view, hud, showcase, renderer = build('M')
+    sc, view, hud, renderer = build('M')
     view.set_hover((7, 6))
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-dark.png')
 
-    sc, view, hud, showcase, renderer = build('L')
+    sc, view, hud, renderer = build('L')
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-large.png')
 
-    sc, view, hud, showcase, renderer = build('S')
-    showcase.toggle()
-    renderer.invalidate_all()
-    renderer.draw()
-    save(sc, 'preview-showcase.png')
 
     pg.quit()
 

@@ -85,8 +85,12 @@ class MarkerSpriteTest(unittest.TestCase):
                         'спрайт влияния залит, а не только маркеры')
 
     def test_dot_count_matches_strength(self):
-        """Число точек равно силе влияния."""
-        for net in (1, 2, 3):
+        """Число точек равно силе влияния (для силы ниже контроля).
+
+        При пороге 3 контролем считается уже перевес три, поэтому точки
+        проверяются на силе 1 и 2 — дальше рисуется звезда.
+        """
+        for net in (1, 2):
             sprite = cache.zone_sprite(net, 0)
             dots = opaque_pixels(sprite, theme['ink'])
             spot = 3.14 * 4 * 4

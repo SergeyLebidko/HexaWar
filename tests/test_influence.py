@@ -51,26 +51,27 @@ class InfluenceArithmeticTest(unittest.TestCase):
         self.assertEqual(inf[(5, 5)], Influence(black=6, white=0))
         self.assertEqual(inf[(5, 5)].net, 6)
 
-    def test_two_by_two_cube_is_three(self):
-        """Куб 2x2 даёт максимум 3 — контроля нет.
+    def test_two_by_two_cube_gives_control(self):
+        """Куб 2x2 уже даёт контроль — свойство порога 3.
 
-        Это важное свойство модели: «плотная группа» ещё не контроль,
-        нужно окружение хотя бы с четырёх сторон.
+        При пороге 4 плотная группа из четырёх гексов контроля не давала,
+        и это считалось нормой: «нужно окружение хотя бы с четырёх сторон».
+        С порогом 3 такой куб контролирует одну клетку — это осознанное
+        изменение баланса, а не поломка.
         """
         cube = {(4, 4): BLACK, (5, 4): BLACK, (4, 5): BLACK, (5, 5): BLACK}
         inf = influence_map(cube, 12, 12)
-        # Максимум по всем клеткам: у соседей снаружи 1-2, у занятых внутри
-        # куба до 3. Контроля нет нигде.
         self.assertEqual(max(value.net for value in inf.values()), 3)
-        self.assertFalse(any(value.controlled for value in inf.values()))
+        self.assertTrue(any(value.controlled for value in inf.values()),
+                        'куб 2x2 должен давать контроль при пороге 3')
 
     def test_threshold_boundary(self):
-        """3 — это влияние, 4 — уже контроль."""
+        """2 — это влияние, 3 — уже контроль."""
+        two = Influence(black=2, white=0)
         three = Influence(black=3, white=0)
-        four = Influence(black=4, white=0)
-        self.assertFalse(three.controlled)
-        self.assertTrue(four.controlled)
-        self.assertEqual(CONTROL_THRESHOLD, 4)
+        self.assertFalse(two.controlled)
+        self.assertTrue(three.controlled)
+        self.assertEqual(CONTROL_THRESHOLD, 3)
 
     def test_opposing_influences_subtract(self):
         """Влияния противоположных сторон вычитаются."""
@@ -87,7 +88,8 @@ class InfluenceArithmeticTest(unittest.TestCase):
         entry = Influence(black=5, white=2)
         self.assertEqual(entry.net, 3)
         self.assertEqual(entry.leader, BLACK)
-        self.assertFalse(entry.controlled)
+        # Перевес 3 при пороге 3 — уже контроль.
+        self.assertTrue(entry.controlled)
 
     def test_control_by_white(self):
         entry = Influence(black=0, white=5)

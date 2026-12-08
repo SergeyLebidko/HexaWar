@@ -33,6 +33,7 @@ import pygame as pg
 
 from config import map_config, volume
 from hexawar.core.hexshape import hexagon_points
+from hexawar.core.influence import CONTROL_THRESHOLD
 from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 
@@ -45,9 +46,9 @@ LIGHT_X, LIGHT_Y = -0.42, -0.91
 # два пикселя — она у соседей совпадает и накрывает округление вершины.
 FILL_OVERLAP = 1.0
 
-# Сколько силы нужно для контроля. Дублирует core.influence, но отрисовка
-# не должна зависеть от логики ради одной константы.
-CONTROL_AT = 4
+# Сколько силы нужно для контроля. Берётся из правил, а не хранится копией:
+# дубль уже приводил к тому, что звёзды и запреты жили по разным порогам.
+CONTROL_AT = CONTROL_THRESHOLD
 
 # Звезда контроля лежит в assets/icons: это графика, а не код, поэтому путь
 # считается от корня репозитория — так же, как шрифты.

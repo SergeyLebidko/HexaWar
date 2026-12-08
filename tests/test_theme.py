@@ -63,41 +63,42 @@ class BackgroundTest(unittest.TestCase):
         self.assertGreater(top[1] - top[0], 40,
                            'фон потерял зелёный оттенок: %s' % (top,))
 
-    def test_field_matches_shafran_palette(self):
-        """Фон и клетки — точно как в Shafran.
+    def test_field_palette_is_chosen_variant(self):
+        """Фон из Shafran, клетки — вариант «Камень».
 
-        Значения взяты из исходников Shafran («Море» + самый тёмный оттенок
-        «Песка»), а не подобраны на глаз, поэтому фиксируются дословно.
+        Фон взят из исходников Shafran («Море»), а клетки — один из пяти
+        сравнивавшихся вариантов. Значения фиксируются дословно: это
+        итоговый выбор, а не подобранное на глаз приближение.
         """
         self.assertEqual(DARK['background_top'], (46, 108, 138))
         self.assertEqual(DARK['background_bottom'], (32, 66, 88))
-        self.assertEqual(DARK['empty_fill'], (209, 139, 71))
+        self.assertEqual(DARK['empty_fill'], (172, 178, 192))
+        self.assertEqual(DARK['seam'], (146, 152, 168))
 
-    def test_contrast_kept_after_lightening(self):
-        """После осветления ступени фона, шва и клетки не слиплись.
+    def test_field_steps_do_not_blend(self):
+        """Фон, граница и клетка различимы, сетка не пропадает.
 
-        Осветлять все цвета «на глаз» нельзя: если шов сравняется с фоном,
-        сетка пропадёт, а если клетка сравняется с швом — она перестанет
-        читаться как отдельная ячейка.
+        Сравнивается разница по всем каналам, а не по средней яркости:
+        граница теперь песочная и по яркости может совпасть с фоном,
+        оставаясь при этом ясно различимой по цвету.
+
+        Порог «клетка — граница» невысокий намеренно: граница специально
+        подобрана почти в тон клетке, чтобы сетка не создавала шум. Главное,
+        что она остаётся отличимой — на глаз это тонкая канавка.
         """
-        def lum(color):
-            return sum(color[:3]) / 3
+        def distance(a, b):
+            return sum(abs(x - y) for x, y in zip(a[:3], b[:3]))
 
-        bg = lum(DARK['background_top'])
-        seam = lum(DARK['seam'])
-        empty = lum(DARK['empty_fill'])
+        bg = DARK['background_top']
+        seam = DARK['seam']
+        empty = DARK['empty_fill']
 
-        # Шов идёт между клетками и должен отличаться и от подложки, и от
-        # самой клетки. Направление не важно: он может быть темнее фона —
-        # тогда читается как канавка между плитками. В палитре Hexagon шов
-        # лишь на 5 единиц светлее фона, но этого хватает: разница важна не
-        # сама по себе, а на фоне крупной ступени «клетка — фон».
-        self.assertGreaterEqual(abs(seam - bg), 4,
-                                'шов слился с фоном: %.0f и %.0f' % (seam, bg))
-        self.assertGreater(empty - seam, 25,
-                           'клетка слилась со швом: %.0f и %.0f' % (empty, seam))
-        self.assertGreater(empty - bg, 20,
-                           'клетка слилась с фоном: %.0f и %.0f' % (empty, bg))
+        self.assertGreater(distance(seam, bg), 60,
+                           'граница слилась с фоном: %s и %s' % (seam, bg))
+        self.assertGreater(distance(empty, seam), 40,
+                           'клетка слилась с границей: %s и %s' % (empty, seam))
+        self.assertGreater(distance(empty, bg), 100,
+                           'клетка слилась с фоном: %s и %s' % (empty, bg))
 
     def test_gradient_goes_darker_downwards(self):
         """Градиент фона идёт от светлого к тёмному, а не наоборот."""
@@ -218,25 +219,29 @@ class SeamTest(unittest.TestCase):
                            'шов %s сливается с чёрной заливкой %s'
                            % (DARK['seam'], DARK['black_fill']))
 
-    def test_seam_reads_without_overpowering_cells(self):
-        """Граница видна на любой клетке, но не темнее самой тёмной заливки.
+    def test_seam_visible_but_calmer_than_cells(self):
+        """Граница видна на любой клетке, но не спорит с ней по контрасту.
 
-        В палитре Shafran граница намеренно контрастная — она и делает поле
-        похожим на набор плиток. Но она должна оставаться темнее любой
-        заливки, иначе клетка перестаёт читаться как фигура поверх сетки.
+        Смысл правки: граница должна быть тоном темнее заливки и читаться
+        как канавка, а не как чёрный контур. Поэтому проверяется не «кто
+        темнее», а что граница отличается от каждой заливки — и отличается
+        умеренно, а не так, как чёрный контур на песке.
         """
         manager = ThemeManager()
         seam = manager.seam
-        seam_lum = sum(seam) / 3
         for owner in (0, 1, 2):
             fill = manager.tile_fill(owner)
-            self.assertGreater(
-                sum(fill) / 3, seam_lum,
-                'заливка %d темнее границы' % owner)
             difference = sum(abs(a - b) for a, b in zip(seam, fill))
-            self.assertGreater(difference, 60,
+            self.assertGreater(difference, 40,
                                'граница %s сливается с заливкой %d'
                                % (seam, owner))
+
+        # На песочной клетке граница не должна быть почти чёрной.
+        sand = manager.tile_fill(0)
+        difference = sum(abs(a - b) for a, b in zip(seam, sand))
+        self.assertLess(difference, 250,
+                        'граница слишком контрастна на пустой клетке: %s'
+                        % (seam,))
 
 
 if __name__ == '__main__':

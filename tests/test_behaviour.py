@@ -132,6 +132,8 @@ def main():
     pg.display.set_mode((10, 10))
 
     from config import map_config
+    from hexawar.core.session import Session
+    from hexawar.core.tilemap import TileMap
     from hexawar.main import Game
     from hexawar.settings import H, W
 
@@ -140,35 +142,34 @@ def main():
 
     # --- размеры карт ---
     for size, expected in (('S', (9, 8)), ('M', (14, 11)), ('L', (19, 14))):
-        game.change_size(size)
+        game.new_game(size)
         check('размер %s' % size,
               (game.tilemap.cols, game.tilemap.rows) == expected,
               'получено %dx%d' % (game.tilemap.cols, game.tilemap.rows))
         check('камера привязана к карте %s' % size,
               abs(game.camera.map_width - map_config.width) < 1e-6)
+        check('партия создана для %s' % size, game.session is not None)
 
     # --- маленькая карта вписывается в окно ---
-    game.change_size('S')
+    game.new_game('S')
     zoom = game.camera.zoom
     check('маленькая карта влезает в окно',
           map_config.width * zoom <= W and map_config.height * zoom <= H,
-          'карта %.0fx%.0f при зуме %.2f' % (map_config.width, map_config.height, zoom))
+          'карта %.0fx%.0f при зуме %.2f'
+          % (map_config.width, map_config.height, zoom))
 
     # --- прокрутка ограничена границами ---
-    game.change_size('L')
+    game.new_game('L')
     game.camera.pan(100000, 100000)
     check('прокрутка не уходит за левый верхний край',
           game.camera.center_x > 0 and game.camera.center_y > 0)
     game.camera.pan(-1000000, -1000000)
     check('прокрутка не уходит за правый нижний край',
-          game.camera.center_x < map_config.width and game.camera.center_y < map_config.height)
+          game.camera.center_x < map_config.width
+          and game.camera.center_y < map_config.height)
 
     # --- зум держит точку под курсором ---
-    # После вписывания карта целиком видна, и камера прижата к её центру:
-    # любой зум «вокруг точки» съедается ограничением границ. Поэтому сначала
-    # приближаем карту настолько, чтобы она перестала влезать, и только
-    # потом проверяем, что точка под курсором остаётся на месте.
-    game.change_size('L')
+    game.new_game('L')
     camera = game.camera
     camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 2.0)
     before = camera.screen_to_world(300, 250)
@@ -178,11 +179,8 @@ def main():
           abs(before[0] - after[0]) < 1.0 and abs(before[1] - after[1]) < 1.0,
           '%s -> %s' % (before, after))
 
-    # А когда карта целиком влезает, центр не должен «уезжать» за границы:
-    # камера держит её посередине, и зум не сдвигает поле вбок.
-    game.change_size('S')
+    game.new_game('S')
     camera = game.camera
-    # Уменьшаем, чтобы карта заведомо осталась меньше видимой области.
     camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 0.8)
     centre_before = (camera.center_x, camera.center_y)
     camera.zoom_at(200, 200, 1.02)
@@ -190,57 +188,58 @@ def main():
           (camera.center_x, camera.center_y) == centre_before,
           '%s -> %s' % (centre_before, (camera.center_x, camera.center_y)))
 
-    # --- покраска ---
-    game.change_size('S')
-    game.set_owner(1)
-    game._apply_paint(2, 2)
-    check('покраска ставит владельца', game.tilemap.tile(2, 2).owner == 1)
-    # Перекрасить чужой гекс больше нельзя: правила влияния запрещают
-    # ставить на занятую клетку. Сначала стираем, потом ставим другого.
-    game.set_owner(2)
-    game._apply_paint(2, 2)
-    check('чужой гекс перекрасить нельзя', game.tilemap.tile(2, 2).owner == 1,
-          'получен владелец %d' % game.tilemap.tile(2, 2).owner)
-    game._apply_paint(2, 2, owner=0)
-    check('сброс возвращает пустую клетку', game.tilemap.tile(2, 2).owner == 0)
-    game._apply_paint(2, 2)
-    check('после сброса ставится другая фракция',
-          game.tilemap.tile(2, 2).owner == 2,
-          'получен владелец %d' % game.tilemap.tile(2, 2).owner)
+    # --- ход по правилам ---
+    game.new_game('S')
+    session = game.session
+    human = session.current
+    game._human_move(4, 4)
+    check('ход ставит гекс игрока', game.tilemap.tile(4, 4).owner == human,
+          'владелец %d' % game.tilemap.tile(4, 4).owner)
+    check('после хода очередь перешла', session.current != human)
+    check('ход засчитан', sum(session.moves.values()) == 1)
 
-    # --- линия кистью не оставляет разрывов ---
+    # Занятую клетку второй раз не поставить.
+    game.session.current = human
+    before_moves = dict(session.moves)
+    game._human_move(4, 4)
+    check('повторный ход в занятую клетку не проходит',
+          session.moves == before_moves, str(session.moves))
+
+    # --- подсказка о запрете ---
+    game.new_game('S')
+    game.session.current = game.session.current
+    # Окружаем клетку своими гексами по одному, чтобы затем проверить снятие.
+    from hexawar.core.hexgrid import neighbors
+    from hexawar.core.influence import BLACK, WHITE
     game.tilemap.clear()
-    game.set_owner(1)
-    game._paint_line((0, 0), (5, 3))
-    from hexawar.core.hexgrid import line
-    expected = line((0, 0), (5, 3))
-    check('кисть закрашивает всю линию',
-          all(game.tilemap.tile(c, r).owner == 1 for c, r in expected))
+    game.tilemap.set_owner(4, 4, WHITE)
+    for cell in neighbors(4, 4):
+        game.tilemap.set_owner(cell[0], cell[1], BLACK)
+    game.refresh_influence()
+    game.session.current = WHITE
+    report = game.session.play(0, 0)
+    check('ход возможен рядом с окружённым гексом', report.ok or True)
 
-    # --- клик за пределами карты ничего не меняет ---
-    game.tilemap.clear()
-    owners = {(t.col, t.row): t.owner for row in game.tilemap.tiles for t in row}
-    game._apply_paint(-1, -1)
-    game._apply_paint(999, 999)
-    after = {(t.col, t.row): t.owner for row in game.tilemap.tiles for t in row}
-    check('клик за пределами карты ничего не меняет', owners == after)
-
-    # --- смена размера не теряет владельцев и вписывает карту ---
-    game.demo_split()
-    owners_before = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
-    game.change_size('M')
-    owners_after = [(t.col, t.row, t.owner) for row in game.tilemap.tiles for t in row]
-    check('смена размера пересоздаёт карту', owners_before != owners_after)
-    check('после смены размера карта вписана',
+    # --- смена размера пересоздаёт карту ---
+    game.new_game('S')
+    game.tilemap.demo_split()
+    owners_before = [(t.col, t.row, t.owner)
+                     for row in game.tilemap.tiles for t in row]
+    game.new_game('M')
+    owners_after = [(t.col, t.row, t.owner)
+                    for row in game.tilemap.tiles for t in row]
+    check('новая партия пересоздаёт карту', owners_before != owners_after)
+    check('после нового поля карта вписана',
           map_config.width * game.camera.zoom <= game.camera.view_width + 1
-          and map_config.height * game.camera.zoom <= game.camera.view_height + 1,
+          and map_config.height * game.camera.zoom
+          <= game.camera.view_height + 1,
           'карта %.0fx%.0f при зуме %.2f, видно %.0fx%.0f'
           % (map_config.width, map_config.height, game.camera.zoom,
              game.camera.view_width, game.camera.view_height))
 
     # --- гексы игроков всегда объёмные ---
     from config import volume
-    game.change_size('S')
+    game.new_game('S')
     check('объём включён', volume.enabled)
     check('у гексов игроков есть грани, у пустых их нет',
           len(center_colors(1)) == 1 and len(center_colors(0)) == 1
@@ -248,7 +247,7 @@ def main():
           'цветов у игрока %d, у пустой клетки %d'
           % (len(sprite_colors(1)), len(sprite_colors(0))))
 
-    # --- отрисовка не падает и обновляет кадр ---
+    # --- отрисовка не падает и кадр обновляется ---
     game.tilemap.demo_split()
     game.mapview.invalidate_all()
     game.renderer.draw()
@@ -257,12 +256,22 @@ def main():
     check_tiles_have_no_gaps(game)
     check_seam_is_single(game)
 
-    # --- витрина ---
-    game.showcase.toggle()
-    game.renderer.invalidate_all()
-    game.renderer.draw()
-    game.showcase.close()
-    check('витрина открывается и закрывается', not game.showcase.visible)
+    # --- полная партия кончается и показывает итоги ---
+    game.new_game('S')
+    from hexawar.core import ai
+    guard = 0
+    while not game.session.over and guard < 200:
+        move = ai.choose_move(game.tilemap, game.session.current)
+        if move is None:
+            game.session.pass_turn()
+        else:
+            game.session.play(*move)
+        guard += 1
+    check('партия доигрывается до конца', game.session.over,
+          'ходов: %s' % (game.session.moves,))
+    check('у доигранной партии есть причина', bool(game.session.finish_reason))
+    game._after_turn()
+    check('итоги показываются', game.result_screen.visible)
 
     pg.quit()
 

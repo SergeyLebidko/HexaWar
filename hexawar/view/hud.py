@@ -174,12 +174,20 @@ class Hud(Layer):
         # должно быть постоянным.
         self._draw_score_centered(center_y)
 
+    # Размеры блока счёта. Счёт — главное табло партии, поэтому он крупнее
+    # служебных подписей: иконки, числа и метка фракции заметно больше, чем
+    # строка «ход N из M».
+    SCORE_ICON = 20          # сторона иконки гекса и звезды
+    SCORE_FONT = 18          # шрифт очков за гексы и звёзды
+    SCORE_TOTAL_FONT = 21    # шрифт итога, он самый важный
+    SCORE_SWATCH = 18        # сторона метки фракции
+
     # Отступы внутри блока стороны и между блоками. Между сторонами
     # промежуток заметно больше: иначе два блока сливаются в один список
     # чисел, и непонятно, где чей счёт.
-    SCORE_ICON_GAP = 4
-    SCORE_ITEM_GAP = 14
-    SCORE_SECTION_GAP = 48
+    SCORE_ICON_GAP = 5
+    SCORE_ITEM_GAP = 16
+    SCORE_SECTION_GAP = 52
 
     def _draw_score_centered(self, center_y):
         """Рисует счёт обеих сторон по центру панели.
@@ -217,30 +225,33 @@ class Hud(Layer):
         start = x
         item_gap = self.SCORE_ITEM_GAP
         muted = theme['text_secondary']
+        icon_size = self.SCORE_ICON
 
-        # Метка фракции — маленький квадрат её цвета.
-        swatch = pg.Rect(x, center_y - 7, 14, 14)
+        # Метка фракции — квадрат её цвета.
+        side_px = self.SCORE_SWATCH
+        swatch = pg.Rect(x, center_y - side_px // 2, side_px, side_px)
         if draw:
             pg.draw.rect(self.surface, theme.tile_fill(side), swatch,
-                         border_radius=4)
+                         border_radius=5)
             pg.draw.rect(self.surface, theme['seam'], swatch, width=1,
-                         border_radius=4)
+                         border_radius=5)
         x = swatch.right + item_gap
 
         for icon_name, points in (('hex', score.hex_points),
                                   ('star', score.star_points)):
-            icon = icon_image(icon_name, 14, muted)
+            icon = icon_image(icon_name, icon_size, muted)
             if draw:
                 self.surface.blit(icon, icon.get_rect(midleft=(x, center_y)))
-            x += 14 + self.SCORE_ICON_GAP
-            value = fonts.medium(14).render(str(points), True, muted)
+            x += icon_size + self.SCORE_ICON_GAP
+            value = fonts.medium(self.SCORE_FONT).render(str(points), True,
+                                                         muted)
             if draw:
                 self.surface.blit(value, value.get_rect(midleft=(x, center_y)))
             x += value.get_width() + item_gap
 
-        # Итог: выделен цветом основного текста.
-        total = fonts.semibold(15).render(str(score.total), True,
-                                          theme['text_primary'])
+        # Итог: выделен цветом основного текста и крупнее остальных чисел.
+        total = fonts.semibold(self.SCORE_TOTAL_FONT).render(
+            str(score.total), True, theme['text_primary'])
         if draw:
             self.surface.blit(total, total.get_rect(midleft=(x, center_y)))
         x += total.get_width()

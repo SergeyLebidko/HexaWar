@@ -16,7 +16,15 @@
 Без второй части ИИ застраивал бы строки по порядку обхода: первый ход
 действительно безразличен, но уже второй должен тяготеть к первому, иначе
 фигура не складывается и контроля не возникает.
+
+Среди равноценных ходов выбор случайный. Поле симметрично, и на первом
+ходу десятки клеток дают ровно одну и ту же оценку; если брать первую по
+обходу, партия каждый раз начиналась бы с одной и той же клетки.
+Случайность здесь ничего не портит: она работает только внутри набора
+ходов с лучшей оценкой, поэтому качество игры остаётся прежним.
 """
+import random
+
 from hexawar.core import scoring
 from hexawar.core.influence import (BLACK, CONTROL_THRESHOLD, WHITE,
                                     influence_map)
@@ -25,6 +33,11 @@ from hexawar.core.rules import apply_placement, available_moves, tiles_of
 # Вес прогресса контроля относительно реального очка. 0.35 хватает, чтобы
 # ИИ собирал фигуры, но он не жертвует очками ради туманного потенциала.
 POTENTIAL_WEIGHT = 0.35
+
+# Насколько оценки должны совпасть, чтобы ходы считались равноценными.
+# Строгого равенства мало: у симметричных клеток числа совпадают, но
+# накопленная ошибка сложения может дать расхождение в последнем разряде.
+SAME_GAIN = 1e-9
 
 
 def _clone(tilemap):
@@ -99,11 +112,13 @@ def evaluate_move(tilemap, col, row, owner):
     return after - before
 
 
-def choose_move(tilemap, owner):
+def choose_move(tilemap, owner, rng=None):
     """Лучший ход для игрока или None, если ходить некуда.
 
-    При равной оценке берётся первый по порядку обхода: поле обходится
-    построчно, поэтому ход предсказуем и тесты стабильны.
+    Если лучшую оценку дают несколько клеток, выбирается любая из них.
+    На пустом поле это почти всё поле: без разбора партия всегда начиналась
+    бы с одной и той же клетки. Генератор можно передать снаружи — тестам
+    нужен предсказуемый выбор, игре достаётся общий.
     """
     moves = available_moves(tilemap, owner)
     if not moves:
@@ -117,8 +132,7 @@ def choose_move(tilemap, owner):
               + POTENTIAL_WEIGHT * control_progress(before_influence, tilemap,
                                                     owner))
 
-    best = None
-    best_gain = None
+    gains = []
     for col, row in moves:
         clone = _clone(tilemap)
         report = apply_placement(clone, col, row, owner)
@@ -128,11 +142,19 @@ def choose_move(tilemap, owner):
         after = (_score_with(influence, clone, owner)
                  - _score_with(influence, clone, enemy)
                  + POTENTIAL_WEIGHT * control_progress(influence, clone, owner))
-        gain = after - before
-        if best_gain is None or gain > best_gain:
-            best = (col, row)
-            best_gain = gain
-    return best
+        gains.append(((col, row), after - before))
+
+    if not gains:
+        return None
+    best_gain = max(gain for _, gain in gains)
+    # Равноценными считаем ходы, у которых оценка совпала в пределах
+    # допуска: у симметричных клеток числа равны, но сложение дробных
+    # величин может дать расхождение в последнем разряде.
+    best_moves = [cell for cell, gain in gains
+                  if best_gain - gain <= SAME_GAIN]
+    if len(best_moves) == 1:
+        return best_moves[0]
+    return (rng or random).choice(best_moves)
 
 
 def best_gain(tilemap, owner):

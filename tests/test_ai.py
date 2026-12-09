@@ -9,6 +9,7 @@
 иначе первый же просмотренный ход изменил бы настоящую карту.
 """
 import os
+import random
 import sys
 import unittest
 
@@ -77,6 +78,41 @@ class ChooseMoveTest(unittest.TestCase):
         gain = ai.evaluate_move(tilemap, move[0], move[1], BLACK)
         best = ai.best_gain(tilemap, BLACK)
         self.assertEqual(gain, best, 'выбран не лучший по оценке ход')
+
+
+class EqualMovesTest(unittest.TestCase):
+    """Равноценные ходы разбираются случайно, но не портят качество."""
+
+    def test_first_move_varies_between_games(self):
+        """Первый ход на пустом поле не всегда в одну и ту же клетку.
+
+        На симметричном поле десятки клеток дают одинаковую оценку. Пока
+        при равенстве бралась первая по обходу, партия каждый раз начиналась
+        с одной клетки — это и было замечено в игре.
+        """
+        rng = random.Random(1)
+        seen = set()
+        for _ in range(20):
+            seen.add(ai.choose_move(TileMap(9, 8), BLACK, rng=rng))
+        self.assertGreater(len(seen), 1,
+                           'все первые ходы совпали: %s' % sorted(seen)[:3])
+
+    def test_same_seed_gives_same_move(self):
+        """С одинаковым зерном выбор повторяется — на этом держатся тесты."""
+        first = ai.choose_move(TileMap(9, 8), BLACK, rng=random.Random(5))
+        second = ai.choose_move(TileMap(9, 8), BLACK, rng=random.Random(5))
+        self.assertEqual(first, second)
+
+    def test_chosen_move_has_best_gain(self):
+        """Случайность не выходит за пределы лучших ходов."""
+        tilemap = TileMap(9, 8)
+        best = ai.best_gain(tilemap, BLACK)
+        rng = random.Random(3)
+        for _ in range(15):
+            move = ai.choose_move(TileMap(9, 8), BLACK, rng=rng)
+            gain = ai.evaluate_move(tilemap, move[0], move[1], BLACK)
+            self.assertAlmostEqual(gain, best, places=9,
+                                   msg='выбран ход хуже лучшего: %r' % (move,))
 
 
 class EvaluateMoveTest(unittest.TestCase):

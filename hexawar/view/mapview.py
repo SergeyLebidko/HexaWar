@@ -13,6 +13,11 @@
 пустых клетках, и на гексах: раньше у зон была своя заливка, и влияние на
 гексе показать было нечем.
 
+Анимации не добавляют третьего прохода и не скрывают клетки: карта всегда
+рисует клетку сама, а у аниматора спрашивает лишь параметры — масштаб
+растущего гекса и долю перехода маркеров. Так у клетки один источник
+отрисовки, и кадра «ни карта, ни анимация» не бывает при любых переходах.
+
 Клетка под курсором отличается только рамкой: маркеры и заливка остаются
 прежними, поэтому подсветка не стирает информацию о влиянии.
 """
@@ -21,7 +26,9 @@ import pygame as pg
 from config import map_config
 from hexawar.core.hexgrid import pixel_to_offset
 from hexawar.view import influence_view
+from hexawar.view import sprites
 from hexawar.view.renderer import Layer
+from hexawar.theme import theme
 from hexawar.view.sprites import cache
 
 
@@ -32,6 +39,12 @@ class MapView(Layer):
         self.camera = camera
         self.hover = None
         self.zones = {}
+        # Аниматор подставляется игрой; без него карта рисует как обычно.
+        self.animator = None
+
+    def set_animator(self, animator):
+        """Подключает аниматор: карта спрашивает у него параметры кадра."""
+        self.animator = animator
 
     def set_zones(self, zones):
         """Принимает рассчитанное влияние и перерисовывает карту."""
@@ -110,8 +123,30 @@ class MapView(Layer):
                 self._draw_markers(tiles[col], rect)
 
     def _draw_tile(self, tile, rect, options, hover=False):
-        sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
+        state = None
+        if self.animator is not None:
+            state = self.animator.hex_state((tile.col, tile.row))
+
+        if state is None:
+            sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
+            x, y = self.screen_center(tile.col, tile.row)
+            self._blit(sprite, x, y, rect)
+            return
+
+        owner, factor = state
+        # Подложка — пустая клетка: гекс растёт из неё, поэтому фон под
+        # растущим спрайтом не просвечивает.
+        empty = cache.hex_sprite(0, **options)
         x, y = self.screen_center(tile.col, tile.row)
+        self._blit(empty, x, y, rect)
+        if factor <= 0.01:
+            return
+        sprite = cache.hex_sprite(owner, **options)
+        image = sprites.scaled_sprite(sprite, factor)
+        self._blit(image, x, y, rect)
+
+    def _blit(self, sprite, x, y, rect):
+        """Кладёт спрайт по центру клетки, если он пересекает грязную область."""
         left = int(x - sprite.get_width() / 2)
         top = int(y - sprite.get_height() / 2)
         if not rect.colliderect(pg.Rect(left, top, *sprite.get_size())):
@@ -120,16 +155,35 @@ class MapView(Layer):
 
     def _draw_markers(self, tile, rect):
         """Маркеры влияния: точки силы или звезда контроля."""
-        net = influence_view.net_at(self.zones, tile.col, tile.row)
-        if not net:
-            return
-        sprite = cache.zone_sprite(net, tile.owner, scale=self.camera.zoom)
+        cell = (tile.col, tile.row)
+        net = influence_view.net_at(self.zones, *cell)
         x, y = self.screen_center(tile.col, tile.row)
-        left = int(x - sprite.get_width() / 2)
-        top = int(y - sprite.get_height() / 2)
-        if not rect.colliderect(pg.Rect(left, top, *sprite.get_size())):
+        scale = self.camera.zoom
+
+        state = None
+        if self.animator is not None:
+            state = self.animator.marker_state(cell)
+
+        if state is None:
+            if not net:
+                return
+            sprite = cache.zone_sprite(net, tile.owner, scale=scale)
+            if sprite is None:
+                return
+            self._blit(sprite, x, y, rect)
             return
-        self.surface.blit(sprite, (left, top))
+
+        before, after, t = state
+        # Переход рисуется прямо в слое карты: точки переезжают, звезда
+        # проявляется. Это дешевле, чем собирать промежуточный спрайт, и не
+        # требует второго прохода.
+        self.surface.set_clip(rect)
+        try:
+            sprites.draw_marker_transition(
+                self.surface, x, y, map_config.radius * scale,
+                before, after, t, theme.tile_fill(tile.owner), scale=scale)
+        finally:
+            self.surface.set_clip(None)
 
     def center_world(self, col, row):
         """Центр клетки в координатах карты — нужен отрисовке границы."""

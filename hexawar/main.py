@@ -17,6 +17,7 @@ from hexawar.core import scoring
 from hexawar.core.influence import BLACK, WHITE
 from hexawar.core.session import MOVE_LIMITS, Session
 from hexawar.core.tilemap import TileMap
+from hexawar.view.animations import Animator
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
 from hexawar.view.hud import HUD_HEIGHT, Hud
@@ -73,6 +74,10 @@ class Game:
         self.mapview = MapView(sc, self.tilemap, self.camera)
         self.hud = Hud(sc)
         self.camera.set_viewport(*self.hud.viewport)
+        # Аниматор не рисует сам: карта спрашивает у него параметры кадра,
+        # поэтому здесь достаточно передать его карте.
+        self.animator = Animator()
+        self.mapview.set_animator(self.animator)
         self.start_screen = StartScreen(sc)
         self.result_screen = ResultScreen(sc)
         self.background = Background(sc)
@@ -178,17 +183,20 @@ class Game:
     def _computer_move(self):
         session = self.session
         move = ai.choose_move(self.tilemap, self.computer_side)
+        before = dict(self.mapview.zones)
         if move is None:
             # Ходить некуда — пропускаем ход. Партия закончится сама,
             # если пропуск случится и у игрока.
             session.pass_turn()
+            self._after_turn(None, before)
         else:
-            session.play(*move)
-        self._after_turn()
+            report = session.play(*move)
+            self._after_turn(report, before)
 
-    def _after_turn(self):
-        """Общие действия после любого хода: обновление и проверка конца."""
+    def _after_turn(self, report=None, before_zones=None):
+        """Общие действия после любого хода: анимации, обновление, конец."""
         self._sync_session()
+        self._start_animations(report, before_zones)
         self.renderer.invalidate_all()
         if self.session.over:
             self._finish()
@@ -203,12 +211,44 @@ class Game:
         if session.current != self.human_side:
             self.hud.set_hint('сейчас ход компьютера')
             return
+        before = dict(self.mapview.zones)
         report = session.play(col, row)
         if not report.ok:
             self.hud.set_hint(report.reason)
             return
         self.hud.set_hint('')
-        self._after_turn()
+        self._after_turn(report, before)
+
+    def _start_animations(self, report, before_zones):
+        """Сообщает аниматору, что изменилось после хода.
+
+        Три вещи: поставленный гекс растёт, снятые сжимаются, а у клеток со
+        сменой влияния маркеры переходят из прежнего состояния в новое.
+        """
+        if self.session is None:
+            return
+
+        if report is not None and report.placed:
+            col, row = report.placed
+            tile = self.tilemap.tile(col, row)
+            self.animator.appear_hex((col, row), tile.owner)
+
+        for cell in (report.removed if report else []):
+            # Владелец уже стёрт, поэтому цвет берём у того, кто ходил:
+            # правила снимают только чужие гексы.
+            owner = 2 if self.session.current == 1 else 1
+            self.animator.vanish_hex(cell, owner)
+
+        if before_zones is None:
+            return
+
+        from hexawar.view import influence_view
+        for row, tiles in enumerate(self.tilemap.tiles):
+            for tile in tiles:
+                cell = (tile.col, tile.row)
+                was = influence_view.net_at(before_zones, *cell)
+                now = influence_view.net_at(self.mapview.zones, *cell)
+                self.animator.set_markers(cell, was, now)
 
     # --- ввод ----------------------------------------------------------
 
@@ -381,6 +421,10 @@ class Game:
 
         self._tick_ai(self.clock.get_time())
         self._update_pan()
+        # Анимации живут по времени, а не по кадрам: длительность не зависит
+        # от частоты. Завершённые клетки перерисовываются обычным путём.
+        for cell in self.animator.advance():
+            self.mapview.repaint_tile(*cell)
         self.renderer.draw()
 
     def _update_pan(self):

@@ -56,6 +56,32 @@ STAR_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     'assets', 'icons', 'star.svg')
 
+# Уменьшенные копии спрайтов по (id спрайта, масштаб): рост гекса требует
+# промежуточных размеров, а пересборка спрайта каждый кадр была бы слишком
+# дорогой. Копии короткоживущие, поэтому кэш маленький.
+_scaled_cache = {}
+
+
+def scaled_sprite(sprite, factor):
+    """Уменьшенная копия спрайта для промежуточного кадра анимации."""
+    if factor >= 1.0 - 1e-6:
+        return sprite
+    key = (id(sprite), round(factor, 2))
+    cached = _scaled_cache.get(key)
+    if cached is not None:
+        return cached
+    width = max(1, int(sprite.get_width() * factor))
+    height = max(1, int(sprite.get_height() * factor))
+    image = pg.transform.smoothscale(sprite, (width, height))
+    _scaled_cache[key] = image
+    return image
+
+
+def clear_scaled_cache():
+    """Сбрасывает кэш уменьшенных копий: нужен при смене темы или зума."""
+    _scaled_cache.clear()
+
+
 # Готовые звёзды по (размер, цвет): перекраска и масштабирование SVG стоят
 # заметно дороже, чем блит готовой картинки.
 _star_cache = {}
@@ -168,6 +194,43 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
     return layer.convert_alpha()
 
 
+def _match_dots(before, after):
+    """Сопоставляет точки прежней раскладки с точками новой.
+
+    Каждая точка ищет ближайшую свободную пару, поэтому при росте силы одна
+    точка расходится на две, а остальные едут в новые позиции. Это и даёт
+    «раздваивание», которое объясняет игроку прибавление силы.
+
+    Возвращает список троек (старт, финиш, переезжает_ли): для новых точек
+    старт None — они проявляются на финише; для пропавших финиш None.
+    """
+    if not before:
+        return [(None, point, False) for point in after]
+
+    used = set()
+    pairs = []
+    for start in before:
+        best = None
+        best_distance = None
+        for index, finish in enumerate(after):
+            if index in used:
+                continue
+            distance = math.hypot(start[0] - finish[0], start[1] - finish[1])
+            if best_distance is None or distance < best_distance:
+                best, best_distance = index, distance
+        if best is None:
+            # Точка исчезает: ей не нашлось пары в новой раскладке.
+            pairs.append((start, None, False))
+        else:
+            used.add(best)
+            pairs.append((start, after[best], True))
+    # Остались точки, которым не досталось старой: они проявляются.
+    for index, finish in enumerate(after):
+        if index not in used:
+            pairs.append((None, finish, False))
+    return pairs
+
+
 def _dot_positions(count, radius, dot=4):
     """Точки силы: при двух — горизонтально, дальше — по кругу.
 
@@ -262,6 +325,111 @@ def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
         if edge:
             pg.draw.circle(layer, edge, pos, dot + max(1, int(round(2 * scale))))
         pg.draw.circle(layer, color, pos, dot)
+
+
+def _marker_style(net, tile_fill):
+    """Цвет и обводка маркеров для заданного перевеса."""
+    color = marker_color(net)
+    edge = None
+    if _needs_edge(color, tile_fill):
+        edge = theme['paper'] if net > 0 else theme['ink']
+    return color, edge
+
+
+def draw_marker_transition(layer, cx, cy, radius, before, after, t,
+                           tile_fill, scale=1.0):
+    """Переход маркеров между двумя состояниями влияния.
+
+    t — доля перехода от 0 до 1. Точки сопоставляются по позициям: каждая
+    едет к своей новой позиции, новые проявляются, пропавшие гаснут. Так
+    смена количества читается как прибавление или убывание силы, а не как
+    подмена картинки.
+
+    Переход «точки → звезда» и обратно не смешивают формы: сначала прежнее
+    гаснет и проступает новое. Промежуточных состояний у звезды нет.
+    """
+    before_star = abs(before) >= CONTROL_AT if before else False
+    after_star = abs(after) >= CONTROL_AT if after else False
+
+    # Смена формы (точки ↔ звезда): старое гаснет, новое проступает.
+    if before_star != after_star:
+        if t < 0.5:
+            alpha = int(255 * (1 - t * 2))
+            _draw_state(layer, cx, cy, radius, before, tile_fill, scale, alpha,
+                        star_scale=1.0)
+        else:
+            alpha = int(255 * ((t - 0.5) * 2))
+            # Новая звезда появляется чуть подросшей, точки — на месте.
+            grow = 0.7 + 0.3 * ((t - 0.5) * 2) if after_star else 1.0
+            _draw_state(layer, cx, cy, radius, after, tile_fill, scale, alpha,
+                        star_scale=grow)
+        return
+
+    # Обе стороны — звёзды: просто смена цвета, гаснет и проступает.
+    if before_star and after_star:
+        if t < 0.5:
+            _draw_state(layer, cx, cy, radius, before, tile_fill, scale,
+                        int(255 * (1 - t * 2)))
+        else:
+            _draw_state(layer, cx, cy, radius, after, tile_fill, scale,
+                        int(255 * ((t - 0.5) * 2)))
+        return
+
+    # Обе стороны — точки: переезд с раздваиванием.
+    dot = max(3, int(round(4.0 * scale)))
+    marker_radius = radius * 0.30
+    start_count = min(6, abs(before)) if before else 0
+    end_count = min(6, abs(after)) if after else 0
+    start_points = _dot_positions(start_count, marker_radius, dot)
+    end_points = _dot_positions(end_count, marker_radius, dot)
+
+    # Цвет берётся у той стороны, чьих точек больше: при росте это новая
+    # сторона, при убывании — прежняя.
+    color, edge = _marker_style(after if end_count >= start_count else before,
+                                tile_fill) if (start_count or end_count) else (
+                                    theme['ink'], None)
+
+    for start, finish, moves in _match_dots(start_points, end_points):
+        if start is not None and finish is not None:
+            x = start[0] + (finish[0] - start[0]) * t
+            y = start[1] + (finish[1] - start[1]) * t
+            _blit_dot(layer, cx + x, cy + y, dot, color, edge, 255, scale)
+        elif start is not None:
+            # Точка гаснет.
+            alpha = int(255 * (1 - t))
+            _blit_dot(layer, cx + start[0], cy + start[1], dot, color, edge,
+                      alpha, scale)
+        elif finish is not None:
+            # Точка проявляется.
+            alpha = int(255 * t)
+            _blit_dot(layer, cx + finish[0], cy + finish[1], dot, color, edge,
+                      alpha, scale)
+
+
+def _blit_dot(layer, x, y, dot, color, edge, alpha, scale):
+    """Одна точка маркера с обводкой и прозрачностью."""
+    if alpha <= 0:
+        return
+    radius = dot + (max(1, int(round(2 * scale))) if edge else 0)
+    size = radius * 2 + 2
+    surface = pg.Surface((size, size), pg.SRCALPHA)
+    center = size // 2
+    if edge:
+        pg.draw.circle(surface, (*edge, alpha), (center, center), radius)
+    pg.draw.circle(surface, (*color, alpha), (center, center), dot)
+    layer.blit(surface, (int(x - center), int(y - center)))
+
+
+def _draw_state(layer, cx, cy, radius, net, tile_fill, scale, alpha,
+                star_scale=1.0):
+    """Рисует маркеры одного состояния с заданной прозрачностью."""
+    if not net or alpha <= 0:
+        return
+    sprite = make_marker_sprite(radius / max(scale, 1e-6), net, tile_fill,
+                                scale=scale * star_scale)
+    sprite = sprite.copy()
+    sprite.set_alpha(alpha)
+    layer.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
 
 
 def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD):

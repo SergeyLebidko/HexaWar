@@ -132,9 +132,13 @@ def apply_placement(tilemap, col, row, owner):
     """Ставит гекс по правилам и возвращает отчёт.
 
     Если постановка запрещена, карта не меняется и в отчёте лежит причина.
-    Снятие вражеских гексов не каскадируется: снятие уменьшает влияние
-    противника, а значит не может создать нового контроля. Это свойство
-    модели, и оно проверяется тестом.
+
+    Снятие вражеских гексов повторяется, пока что-то снимается. Одного
+    прохода недостаточно: снятый гекс переставал поддерживать своих соседей,
+    и те могли попасть под контроль уже после проверки. Из-за этого на поле
+    оставался чужой гекс на клетке, которую противник контролирует.
+    Новые снятия при этом только уменьшают влияние снимаемой стороны, так
+    что цикл сходится: каждая итерация убирает хотя бы один гекс.
 
     Карта влияния после хода возвращается в отчёте: её всё равно пришлось
     посчитать, а вызывающему коду (ИИ, счёт) она нужна почти всегда.
@@ -146,24 +150,25 @@ def apply_placement(tilemap, col, row, owner):
     tilemap.set_owner(col, row, owner)
     placed = (col, row)
 
-    # Пересчитываем влияние уже с новым гексом и снимаем тех, кто попал
-    # под контроль. Одного прохода достаточно: снятие только ослабляет
-    # противника.
-    influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    # Снимаем попавших под контроль; после каждого снятия влияние меняется,
+    # поэтому проверка повторяется, пока есть что снимать.
     removed = []
-    for (cell_col, cell_row), cell_owner in list(tiles_of(tilemap).items()):
-        if cell_owner == owner:
-            continue
-        current = influence.get((cell_col, cell_row))
-        if current is not None and current.controlled_by(owner):
-            tilemap.set_owner(cell_col, cell_row, 0)
-            removed.append((cell_col, cell_row))
-
-    if removed:
-        # Снятие меняет влияние, поэтому после него карта влияния считается
-        # заново. Случается это редко, так что лишний пересчёт редок.
+    influence = None
+    while True:
         influence = influence_map(tiles_of(tilemap), tilemap.cols,
                                   tilemap.rows)
+        round_removed = []
+        for (cell_col, cell_row), cell_owner in tiles_of(tilemap).items():
+            if cell_owner == owner:
+                continue
+            current = influence.get((cell_col, cell_row))
+            if current is not None and current.controlled_by(owner):
+                round_removed.append((cell_col, cell_row))
+        if not round_removed:
+            break
+        for cell_col, cell_row in round_removed:
+            tilemap.set_owner(cell_col, cell_row, 0)
+            removed.append((cell_col, cell_row))
 
     changed = sorted(_affected(tilemap, [placed] + removed))
     return Report(placed=placed, removed=removed, changed=changed,

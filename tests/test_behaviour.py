@@ -159,6 +159,30 @@ def _check_seam_uniform_one(game, theme, size):
           % ', '.join('%.2f' % value for value in means))
 
 
+def count_hexes_under_enemy_control(game):
+    """Сколько гексов стоит на клетках под контролем противника.
+
+    Это правило игры: вражеский гекс под контролем снимается. Если он
+    остаётся стоять, игрок видит белый гекс в зоне чёрного контроля —
+    именно такая ошибка и была. Возвращаем число, чтобы вызывающий код
+    мог проверить всю партию и вывести один итог, а не строку на ход.
+    """
+    from hexawar.core.influence import influence_map
+    from hexawar.core.rules import tiles_of
+
+    tiles = tiles_of(game.tilemap)
+    influence = influence_map(tiles, game.tilemap.cols, game.tilemap.rows)
+    bad = 0
+    for (col, row), owner in tiles.items():
+        current = influence.get((col, row))
+        if current is None:
+            continue
+        enemy = 1 if owner == 2 else 2
+        if current.controlled_by(enemy):
+            bad += 1
+    return bad
+
+
 def check_seam_is_single(game):
     """На границе двух гексов ровно одна тёмная полоса, а не две.
 
@@ -349,18 +373,43 @@ def main():
     game.new_game('S')
     from hexawar.core import ai
     guard = 0
+    control_errors = 0
     while not game.session.over and guard < 200:
         move = ai.choose_move(game.tilemap, game.session.current)
         if move is None:
             game.session.pass_turn()
         else:
             game.session.play(*move)
+        control_errors += count_hexes_under_enemy_control(game)
         guard += 1
+    check('нет гексов под контролем противника за всю партию',
+          control_errors == 0, 'нарушений: %d' % control_errors)
     check('партия доигрывается до конца', game.session.over,
           'ходов: %s' % (game.session.moves,))
     check('у доигранной партии есть причина', bool(game.session.finish_reason))
     game._after_turn()
     check('итоги показываются', game.result_screen.visible)
+
+    # --- снятие догоняет друг друга (тот самый баг) ---
+    # Снятый гекс переставал поддерживать соседа, и сосед оказывался под
+    # контролем уже после проверки. Здесь ровно такая раскладка: ход белых
+    # в (3,2) снимает чёрный (2,1), после чего чёрный (1,1) тоже обязан
+    # сняться. Без второй проверки он оставался стоять.
+    game.new_game('S')
+    layout = {(1, 1): 1, (1, 2): 2, (2, 0): 2, (2, 1): 1,
+              (2, 2): 2, (3, 0): 2, (4, 1): 2}
+    game.tilemap.clear()
+    for (col, row), owner in layout.items():
+        game.tilemap.set_owner(col, row, owner)
+    from hexawar.core.session import Session
+    game.session = Session(game.tilemap, limit=None)
+    game.session.current = 2
+    report = game.session.play(3, 2)
+    check('снятие догоняет цепочку за один ход',
+          (2, 1) in report.removed and (1, 1) in report.removed,
+          'снято: %s' % (report.removed,))
+    check('после хода нет гексов под контролем противника',
+          count_hexes_under_enemy_control(game) == 0)
 
     pg.quit()
 

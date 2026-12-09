@@ -164,25 +164,86 @@ class PlacementRulesTest(unittest.TestCase):
         self.assertIn((6, 6), report.removed)
         self.assertEqual(tilemap.tile(6, 6).owner, 0)
 
-    def test_removal_does_not_cascade(self):
-        """Снятие гекса не вызывает новых снятий.
+    def test_removal_repeats_until_stable(self):
+        """Снятие повторяется, пока остаётся чужой гекс под контролем.
 
-        Снятие только уменьшает влияние противника, поэтому новые условия
-        для снятия появиться не могут. Проверка защищает от цикла.
+        Снятый гекс переставал поддерживать своих соседей, и те могли
+        попасть под контроль уже после проверки. Из-за этого на поле
+        оставался чужой гекс на клетке, которую контролирует противник, —
+        ровно та ошибка, которую видно на поле.
+
+        Раскладка ниже воспроизводит такой случай: белый ход в (3,2) снимает
+        чёрный (2,1), и без повторной проверки чёрный (1,1) остаётся стоять
+        с перевесом белых -3.
         """
-        tilemap = self.make_map()
-        # Белая цепочка, которую чёрные вот-вот Surround.
-        tilemap.set_owner(6, 6, WHITE)
-        tilemap.set_owner(7, 6, WHITE)
-        for cell in neighbors(6, 6):
-            if cell not in ((6, 6), (7, 6)):
-                tilemap.set_owner(cell[0], cell[1], BLACK)
-        first = neighbors(6, 6)[0]
-        tilemap.set_owner(first[0], first[1], 0)
-        report = apply_placement(tilemap, first[0], first[1], BLACK)
+        tilemap = TileMap(5, 4)
+        layout = {(1, 1): BLACK, (1, 2): WHITE, (2, 0): WHITE,
+                  (2, 1): BLACK, (2, 2): WHITE, (3, 0): WHITE,
+                  (4, 1): WHITE}
+        for cell, owner in layout.items():
+            tilemap.set_owner(cell[0], cell[1], owner)
+
+        report = apply_placement(tilemap, 3, 2, WHITE)
         self.assertTrue(report.ok)
-        # (7,6) контролироваться не должна: соседей-чёрных вокруг неё мало.
-        self.assertNotIn((7, 6), report.removed)
+        self.assertIn((2, 1), report.removed)
+        self.assertIn((1, 1), report.removed)
+
+        influence = influence_map(tiles_of(tilemap), 5, 4)
+        for cell, owner in tiles_of(tilemap).items():
+            enemy = WHITE if owner == BLACK else BLACK
+            current = influence.get(cell)
+            self.assertFalse(
+                current is not None and current.controlled_by(enemy),
+                'гекс %s остался под контролем противника' % (cell,))
+
+    def test_no_hex_stays_under_enemy_control(self):
+        """После любого хода на поле нет чужого гекса под контролем.
+
+        Свойство проверяется на нескольких раскладках, а не на одной:
+        ошибка зависела от того, сколько поддержки терял сосед снятого
+        гекса, и на удачной раскладке не проявлялась.
+        """
+        import random
+
+        random.seed(7)
+        cols, rows = 5, 4
+        cells = [(c, r) for r in range(rows) for c in range(cols)]
+        checked = 0
+        for _ in range(3000):
+            chosen = random.sample(cells, random.randint(4, 7))
+            target = random.choice([c for c in cells if c not in chosen])
+            owner = random.choice((BLACK, WHITE))
+
+            tilemap = TileMap(cols, rows)
+            for cell in chosen:
+                tilemap.set_owner(cell[0], cell[1],
+                                  random.choice((BLACK, WHITE)))
+
+            # Раскладка до хода должна быть чистой, иначе ошибка была раньше.
+            influence = influence_map(tiles_of(tilemap), cols, rows)
+            if any(influence.get(cell) is not None
+                   and influence[cell].controlled_by(
+                       WHITE if o == BLACK else BLACK)
+                   for cell, o in tiles_of(tilemap).items()):
+                continue
+
+            allowed, _ = can_place(tilemap, *target, owner)
+            if not allowed:
+                continue
+
+            apply_placement(tilemap, *target, owner)
+            influence = influence_map(tiles_of(tilemap), cols, rows)
+            for cell, current_owner in tiles_of(tilemap).items():
+                enemy = WHITE if current_owner == BLACK else BLACK
+                current = influence.get(cell)
+                self.assertFalse(
+                    current is not None and current.controlled_by(enemy),
+                    'после хода %s в %s гекс %s под контролем противника'
+                    % (owner, target, cell))
+            checked += 1
+
+        self.assertGreater(checked, 100,
+                           'проверено раскладок: %d' % checked)
 
     def test_report_lists_changed_cells(self):
         """Отчёт содержит клетки, которые надо перерисовать."""

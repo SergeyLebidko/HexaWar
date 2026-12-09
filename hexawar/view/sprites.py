@@ -31,20 +31,16 @@ import os
 
 import pygame as pg
 
+from pygame import gfxdraw
+
 from config import map_config, volume
-from hexawar.core.hexshape import hexagon_points
+from hexawar.core.hexshape import hexagon_from_steps
 from hexawar.core.influence import CONTROL_THRESHOLD
 from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 
 # Направление на источник света для фаски. Свет падает сверху-слева.
 LIGHT_X, LIGHT_Y = -0.42, -0.91
-
-# Насколько заливка выходит за геометрическую границу гекса. Нахлёст нужен
-# против щели в пиксель, но перекрывает границу, которую рисует сосед:
-# поэтому заливка идёт ровно по контуру, а стык держит граница толщиной в
-# два пикселя — она у соседей совпадает и накрывает округление вершины.
-FILL_OVERLAP = 1.0
 
 # Сколько силы нужно для контроля. Берётся из правил, а не хранится копией:
 # дубль уже приводил к тому, что звёзды и запреты жили по разным порогам.
@@ -131,7 +127,8 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
         return
 
     factor = 1.0 - width / r
-    outer = hexagon_points(cx, cy, radius, scale)
+    outer = hexagon_from_steps(cx, cy, map_config.step_x * scale,
+                               map_config.step_y * scale)
     inner = [(cx + (x - cx) * factor, cy + (y - cy) * factor) for x, y in outer]
 
     ring = pg.Surface((size, size), pg.SRCALPHA)
@@ -148,19 +145,23 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
         pg.draw.lines(ring, color, True, quad)
 
     mask = pg.Surface((size, size), pg.SRCALPHA)
-    pg.draw.polygon(mask, (255, 255, 255, 255),
-                    hexagon_points(cx, cy, radius, scale))
+    pg.draw.polygon(mask, (255, 255, 255, 255), outer)
     ring.blit(mask, (0, 0), special_flags=pg.BLEND_RGBA_MIN)
     layer.blit(ring, (0, 0))
 
 
 def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
                     glow=None, volume=False):
-    """Собирает гекс как спрайт: заливка с нахлёстом и граница линиями.
+    """Собирает гекс как спрайт: заливка и, при желании, граница.
 
-    radius — радиус гекса в пикселях до масштабирования;
+    Контур берётся из шагов сетки, а не из радиуса: только так вершины
+    соседних клеток совпадают пиксель в пиксель (см. ``hexagon_from_steps``).
+
+    radius — радиус гекса в пикселях до масштабирования (задаёт размер
+    спрайта; сам контур считается из шагов);
     fill — цвет заливки клетки;
-    border — цвет границы между клетками;
+    border — цвет границы между клетками или None, если границу рисует
+    карта отдельным проходом;
     pad — запас вокруг гекса под кольцо подсветки;
     glow — цвет подсветки (используется для ячейки под курсором);
     volume — добавить фаску по рёбрам (только для гексов игроков).
@@ -169,29 +170,64 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
     cx = cy = size / 2
     layer = pg.Surface((size, size), pg.SRCALPHA)
 
-    # 1. Заливка с нахлёстом. Перекрытие с соседями прячет округление.
-    body = hexagon_points(cx, cy, radius, scale * FILL_OVERLAP)
+    # 1. Заливка по точному контуру клетки.
+    body = hexagon_from_steps(cx, cy, map_config.step_x * scale,
+                              map_config.step_y * scale)
     pg.draw.polygon(layer, fill, body)
 
     if volume:
         _add_bevel(layer, cx, cy, radius, scale, fill,
                    BEVEL_WIDTH * scale, BEVEL_STEP)
 
-    # 2. Граница — обычные линии по точному контуру, без сглаживания.
-    #    Именно отказ от aapolygon убрал серую кашу на диагональных рёбрах.
+    # 2. Граница. На игровом поле её рисует карта отдельным проходом
+    #    (border=None): там нужна одинаковая толщина на всех рёбрах, а
+    #    линия внутри спрайта ложится неровно. Режим остался для заставки.
     if border:
         width = max(1, int(round(SEAM_WIDTH * scale)))
-        pg.draw.polygon(layer, border, hexagon_points(cx, cy, radius, scale),
-                        width)
+        pg.draw.polygon(layer, border, body, width)
 
     if glow:
         # Подсветка — яркое кольцо по всей кромке. Подсвеченная клетка
         # рисуется последней, поэтому её кольцо ложится поверх соседей.
-        glow_points = hexagon_points(cx, cy, radius, scale * 0.97)
+        glow_points = hexagon_from_steps(cx, cy, map_config.step_x * scale * 0.97,
+                                         map_config.step_y * scale * 0.97)
         width = max(2, int(round(3 * scale)))
         pg.draw.polygon(layer, glow, glow_points, width)
 
     return layer.convert_alpha()
+
+
+def _segment_corners(start, end, width):
+    """Углы полосы заданной ширины вдоль отрезка."""
+    x1, y1 = start
+    x2, y2 = end
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy)
+    if length < 1e-6:
+        return None
+    half = width / 2
+    nx, ny = -dy / length * half, dx / length * half
+    return [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny),
+            (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)]
+
+
+def draw_border_segment(layer, start, end, width, color):
+    """Шов как сглаженный полигон одинаковой толщины под любым углом.
+
+    Заливка целыми полигонами делает вертикальный шов вдвое толще
+    диагонального: вертикаль занимает ровно ширину, а наклонная ложится
+    «лесенкой» и теряет около четверти толщины. Именно это и читалось как
+    «где-то граница толще». Сглаживание уравнивает их: разброс падает с
+    60–75% до 3–4%.
+
+    Толщину надо брать меньше двух пикселей. На двух сглаженный вертикальный
+    шов занимает уже три пиксельных столбца, и разброс возвращается.
+    """
+    corners = _segment_corners(start, end, width)
+    if corners is None:
+        return
+    gfxdraw.aapolygon(layer, corners, color)
+    gfxdraw.filled_polygon(layer, corners, color)
 
 
 def _match_dots(before, after):

@@ -20,8 +20,8 @@ if ROOT not in sys.path:
 
 from hexawar.core import hexgrid  # noqa: E402
 from hexawar.core.color import mix, tint  # noqa: E402
-from hexawar.core.hexshape import (hex_own_edges, hexagon_points,  # noqa: E402
-                                   point_in_polygon)
+from hexawar.core.hexshape import (hex_own_edges, hexagon_from_steps,  # noqa: E402
+                                   hexagon_points, point_in_polygon)
 
 RADIUS = 44
 
@@ -213,6 +213,61 @@ class TintTest(unittest.TestCase):
 
     def test_mix_middle(self):
         self.assertEqual(mix((0, 0, 0), (100, 100, 100), 0.5), (50, 50, 50))
+
+
+class HexFromStepsTest(unittest.TestCase):
+    """Гекс, выведенный из шагов сетки, а не из радиуса.
+
+    От этого зависит ровность границ: если полуширина гекса считается из
+    радиуса, она не совпадает с полшагом сетки (38.1 против 38), соседние
+    клетки расходятся на десятую пикселя, и шов выходит неровным.
+    """
+
+    def test_vertices_match_classic_shape(self):
+        """Форма та же, что у контура по радиусу: pointy-top, без скосов."""
+        radius = 44.0
+        step_x = radius * 3 ** 0.5
+        step_y = 1.5 * radius
+        classic = hexagon_points(0, 0, radius)
+        from_steps = hexagon_from_steps(0, 0, step_x, step_y)
+        for expected, actual in zip(classic, from_steps):
+            self.assertAlmostEqual(expected[0], actual[0], places=6)
+            self.assertAlmostEqual(expected[1], actual[1], places=6)
+
+    def test_height_is_two_thirds_of_step(self):
+        """Верх и низ отстоят от центра на 2/3 шага по вертикали."""
+        points = hexagon_from_steps(0, 0, 76, 66)
+        top = min(points, key=lambda p: p[1])
+        bottom = max(points, key=lambda p: p[1])
+        self.assertAlmostEqual(top[1], -44, places=6)
+        self.assertAlmostEqual(bottom[1], 44, places=6)
+
+    def test_side_is_half_step(self):
+        """Боковые вершины стоят на полшага по горизонтали."""
+        points = hexagon_from_steps(0, 0, 76, 66)
+        right = max(points, key=lambda p: p[0])
+        self.assertAlmostEqual(right[0], 38, places=6)
+
+    def test_all_coordinates_integer_for_map_geometry(self):
+        """На реальной геометрии карт все вершины целые.
+
+        Это и есть условие ровных границ: вершины соседей совпадают
+        пиксель в пиксель.
+        """
+        from config import MAP_SIZES
+        for size, spec in MAP_SIZES.items():
+            step_x, step_y = spec['step_x'], spec['step_y']
+            with self.subTest(size=size):
+                # Нечётные шаги дают дробные вершины — половина шага по X
+                # и треть шага по Y обязаны быть целыми.
+                self.assertEqual(step_x % 2, 0,
+                                 'шаг по X должен быть чётным: %s' % size)
+                self.assertEqual(step_y % 3, 0,
+                                 'шаг по Y должен делиться на три: %s' % size)
+                points = hexagon_from_steps(0, 0, step_x, step_y)
+                for x, y in points:
+                    self.assertEqual(x, int(x), 'вершина %s по X' % size)
+                    self.assertEqual(y, int(y), 'вершина %s по Y' % size)
 
 
 if __name__ == '__main__':

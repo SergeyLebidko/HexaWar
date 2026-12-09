@@ -4,7 +4,7 @@
 начинается под ней, поэтому гексы не просвечивают сквозь кнопки.
 
 Всё умещается в одну строку: слева кнопка новой партии (иконка без
-подписи), дальше состояние хода и счёт, справа — размер поля, зум и FPS.
+подписи), дальше состояние хода и счёт, справа — размер поля.
 Вторая строка была бы лишней: на карте и так мало места, а подсказка о
 влиянии показывается там же, в свободном промежутке.
 """
@@ -31,8 +31,6 @@ SIDE_NAMES = {WHITE: 'Белые', BLACK: 'Чёрные'}
 class Hud(Layer):
     def __init__(self, sc):
         Layer.__init__(self, sc)
-        self.zoom = 1.0
-        self.fps = 0.0
         self.counts = {0: 0, 1: 0, 2: 0}
         self.hint = ''
         self.current = WHITE
@@ -111,19 +109,15 @@ class Hud(Layer):
         self.over = over
         self.invalidate(self.bounds)
 
-    def set_stats(self, zoom, counts, fps):
-        """Обновляет строку состояния справа на панели.
+    def set_stats(self, counts):
+        """Обновляет счётчики справа на панели.
 
-        FPS округляется: перерисовывать панель шестьдесят раз в секунду
-        из-за колебаний счётчика бессмысленно.
+        Перерисовка нужна только при изменении чисел: счётчик кадров убран,
+        а размер поля постоянен.
         """
-        rounded_fps = int(fps)
-        if (abs(zoom - self.zoom) < 0.005 and counts == self.counts
-                and rounded_fps == int(self.fps)):
+        if counts == self.counts:
             return
-        self.zoom = zoom
         self.counts = counts
-        self.fps = float(rounded_fps)
         self.invalidate(self.bounds)
 
     def refresh(self):
@@ -259,9 +253,8 @@ class Hud(Layer):
         return x - start
 
     def _draw_stats(self):
-        """Счётчики справа на панели."""
-        text = ('%d×%d   зум %.2f   %d FPS'
-                % (map_config.cols, map_config.rows, self.zoom, int(self.fps)))
+        """Размер поля справа на панели."""
+        text = '%d×%d' % (map_config.cols, map_config.rows)
         rendered = fonts.medium(14).render(text, True, theme['text_secondary'])
         rect = rendered.get_rect()
         rect.midright = (W - PANEL_MARGIN, HUD_HEIGHT // 2)

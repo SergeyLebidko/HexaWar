@@ -45,7 +45,7 @@ def build(size='M'):
 
     view = MapView(sc, tilemap, camera)
     hud = Hud(sc)
-    hud.set_stats(camera.zoom, tilemap.counts(), 60)
+    hud.set_stats(tilemap.counts())
     from hexawar.core.scoring import Score
     hud.set_session(2, {1: Score(6, 3), 2: Score(4, 1)}, 1, 40, False)
     renderer = Renderer(sc, Background(sc), [view, hud])

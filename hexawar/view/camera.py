@@ -1,31 +1,23 @@
-"""Камера: прокрутка и зум карты.
+"""Камера: положение карты в окне.
 
-Камера хранит центр обзора в координатах карты и масштаб. Перевод
-«world -> screen» — это масштабирование вокруг центра видимой области, а не
-всего окна: верхнюю полосу занимает панель интерфейса, и карта не должна
-прятаться под ней. Обратный перевод — деление.
+Зума больше нет: масштаб всегда 1.0, а размер гекса задаётся геометрией
+карты (см. `config.py`). Так вершины всех клеток ложатся на целые пиксели,
+и границы выходят ровными — при дробном масштабе шов тоньше на одних
+рёбрах и толще на других.
 
-Карта меньше видимой области центрируется и не прокручивается: край не
-уезжает в пустоту, поэтому клик по пустому месту не может «потерять» поле.
-
-Масштаб квантуется кэшем спрайтов, поэтому плавный зум не пересчитывает
-картинки на каждый пиксель колеса.
+Камера хранит центр обзора в координатах карты. Карта меньше видимой
+области центрируется и не прокручивается: край не уезжает в пустоту,
+поэтому клик по пустому месту не может «потерять» поле.
 """
 import pygame as pg
 
 from hexawar.settings import H, W
-
-# Пределы зума. Ниже 0.45 гексы становятся неразличимы, выше 2.2 спрайт
-# занимает четверть экрана и сетка теряет смысл.
-MIN_ZOOM = 0.45
-MAX_ZOOM = 2.2
 
 
 class Camera:
     def __init__(self):
         self.center_x = 0.0
         self.center_y = 0.0
-        self.zoom = 1.0
         self.map_width = 0.0
         self.map_height = 0.0
 
@@ -45,6 +37,18 @@ class Camera:
         self.clamp()
 
     @property
+    def zoom(self):
+        """Масштаб всегда единица: зума нет.
+
+        Свойство осталось, потому что масштаб участвует в формулах перевода
+        координат и в отрисовке. Когда масштаб был переменным, границы
+        клеток выходили неровными: дробный шаг сетки ложился на пиксели
+        по-разному. Теперь масштаб фиксирован, а размер поля задаётся
+        геометрией карты.
+        """
+        return 1.0
+
+    @property
     def view_width(self):
         return self.view_right - self.view_left
 
@@ -53,30 +57,17 @@ class Camera:
         return self.view_bottom - self.view_top
 
     def set_map(self, width, height, fit=False):
-        """Привязывает камеру к новой карте.
+        """Привязывает камеру к новой карте и центрирует её.
 
-        fit=True подбирает масштаб так, чтобы карта целиком влезла в видимую
-        область. Так показывается маленькая карта: она не должна выглядеть
-        крошечным островком посреди пустого экрана.
+        fit оставлен для совместимости вызовов: поле всегда рисуется в
+        масштабе 1.0, поэтому подгонять нечего — размер гекса уже подобран
+        в геометрии карты так, чтобы поле влезло в окно.
         """
         self.map_width = width
         self.map_height = height
-        if fit:
-            self.zoom = self.fit_zoom()
         self.center_x = width / 2
         self.center_y = height / 2
         self.clamp()
-
-    def fit_zoom(self):
-        """Масштаб, при котором карта влезает в видимую область с полями."""
-        if not self.map_width or not self.map_height:
-            return 1.0
-        # Небольшие поля, чтобы гексы не прилипали к краям панели.
-        available_w = self.view_width - 60
-        available_h = self.view_height - 60
-        return min(available_w / self.map_width,
-                   available_h / self.map_height,
-                   MAX_ZOOM)
 
     def world_to_screen(self, x, y):
         return ((x - self.center_x) * self.zoom + (self.view_left + self.view_right) / 2,
@@ -99,25 +90,15 @@ class Camera:
         self.center_y += dy / self.zoom
         self.clamp()
 
-    def zoom_at(self, screen_x, screen_y, factor):
-        """Меняет масштаб, оставляя точку под курсором на месте.
-
-        Без этого зум «уводил» бы карту к центру экрана, и при приближении
-        к краю игрок терял бы то место, куда смотрел.
-        """
-        world_x, world_y = self.screen_to_world(screen_x, screen_y)
-        new_zoom = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom * factor))
-        if abs(new_zoom - self.zoom) < 1e-6:
-            return
-        self.zoom = new_zoom
-        # После смены масштаба хотим, чтобы world-точка осталась на экране там
-        # же: решаем уравнение world_to_screen(world) = screen.
-        self.center_x = world_x - (screen_x - (self.view_left + self.view_right) / 2) / self.zoom
-        self.center_y = world_y - (screen_y - (self.view_top + self.view_bottom) / 2) / self.zoom
-        self.clamp()
-
     def clamp(self):
-        """Не даёт обзору выйти за карту; маленькую карту центрирует."""
+        """Не даёт обзору выйти за карту; маленькую карту центрирует.
+
+        Центр привязывается к целому пикселю. Иначе у карты с нечётной
+        шириной (большая — 1219 px) центр приходится на полпикселя, и все
+        клетки на экране сдвигаются на 0.5 px. Заливка и границы тогда
+        ложатся на разные доли пикселя, и шов снова становится неровным.
+        Сдвиг центра на полпикселя незаметен, а ровность границ возвращает.
+        """
         half_w = self.view_width / 2 / self.zoom
         half_h = self.view_height / 2 / self.zoom
 
@@ -130,3 +111,6 @@ class Camera:
             self.center_y = self.map_height / 2
         else:
             self.center_y = max(half_h, min(self.map_height - half_h, self.center_y))
+
+        self.center_x = round(self.center_x)
+        self.center_y = round(self.center_y)

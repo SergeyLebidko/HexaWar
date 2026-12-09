@@ -4,19 +4,27 @@
 прямоугольник слоя), поэтому большая карта стоит столько же, сколько
 маленькая: за кадр блитится примерно столько гексов, сколько влезает на экран.
 
-Камера переводит координаты карты в экранные; спрайты берутся из кэша по
-текущему масштабу. Так как зум у камеры квантован, кэш всегда попадает, а
-соседние гексы не расходятся на доли пикселя.
+Камера переводит координаты карты в экранные. Зума нет, поэтому центры
+клеток всегда попадают в целые пиксели — от этого зависят ровные границы.
 
-Прорисовка идёт в два прохода. Первый — сами клетки: пустые и гексы
-игроков. Второй — маркеры влияния поверх них. Так маркеры видны и на
-пустых клетках, и на гексах: раньше у зон была своя заливка, и влияние на
-гексе показать было нечем.
+Прорисовка идёт в три прохода. Первый — сами клетки: пустые и гексы
+игроков. Второй — границы, одной заранее собранной картинкой. Третий —
+маркеры влияния поверх них. Так маркеры видны и на пустых клетках, и на
+гексах: раньше у зон была своя заливка, и влияние на гексе показать было
+нечем.
 
-Анимации не добавляют третьего прохода и не скрывают клетки: карта всегда
-рисует клетку сама, а у аниматора спрашивает лишь параметры — масштаб
-растущего гекса и долю перехода маркеров. Так у клетки один источник
-отрисовки, и кадра «ни карта, ни анимация» не бывает при любых переходах.
+Анимации не добавляют проходов и не скрывают клетки: карта всегда рисует
+клетку сама, а у аниматора спрашивает лишь параметры — масштаб растущего
+гекса и долю перехода маркеров. Так у клетки один источник отрисовки, и
+кадра «ни карта, ни анимация» не бывает при любых переходах.
+
+Границы не запекаются в спрайт клетки, а рисуются отдельным проходом.
+Заливка спрайта — целый полигон по контуру; если бы каждая клетка несла
+ещё и свою границу, общая граница получала бы две линии. Вместо этого все
+рёбра карты собираются в множество (каждое ровно один раз) и рисуются
+сглаженными линиями. Сглаживание здесь принципиально: несглаженный полигон
+на диагонали теряет около четверти толщины, и вертикальные рёбра кажутся
+вдвое толще наклонных.
 
 Клетка под курсором отличается только рамкой: маркеры и заливка остаются
 прежними, поэтому подсветка не стирает информацию о влиянии.
@@ -26,6 +34,8 @@ import pygame as pg
 from config import map_config
 from hexawar.core.hexgrid import pixel_to_offset
 from hexawar.view import influence_view
+from hexawar.core.hexshape import hex_edge_points, hexagon_from_steps
+from hexawar.settings import SEAM_WIDTH
 from hexawar.view import sprites
 from hexawar.view.renderer import Layer
 from hexawar.theme import theme
@@ -41,6 +51,9 @@ class MapView(Layer):
         self.zones = {}
         # Аниматор подставляется игрой; без него карта рисует как обычно.
         self.animator = None
+        # Сетка границ: собирается один раз на карту и только блитится.
+        self._border_image = None
+        self._border_key = None
 
     def set_animator(self, animator):
         """Подключает аниматор: карта спрашивает у него параметры кадра."""
@@ -115,7 +128,12 @@ class MapView(Layer):
         if hover_tile is not None:
             self._draw_tile(hover_tile, rect, options, hover=True)
 
-        # Второй проход: маркеры влияния поверх всех клеток. Отдельным
+        # Второй проход: границы клеток. Отдельно от заливок, потому что
+        # граница должна быть одинаковой толщины на всех рёбрах, а запечённая
+        # в спрайт линия ложится неровно при дробных координатах.
+        self._draw_borders(rect)
+
+        # Третий проход: маркеры влияния поверх всех клеток. Отдельным
         # проходом, потому что иначе соседний гекс перекрыл бы маркеры
         # своей заливкой.
         for row, tiles in tilemap.iter_rows(first_row, last_row):
@@ -128,7 +146,8 @@ class MapView(Layer):
             state = self.animator.hex_state((tile.col, tile.row))
 
         if state is None:
-            sprite = cache.hex_sprite(tile.owner, hover=hover, **options)
+            sprite = cache.hex_sprite(tile.owner, hover=hover, border=False,
+                                      **options)
             x, y = self.screen_center(tile.col, tile.row)
             self._blit(sprite, x, y, rect)
             return
@@ -136,14 +155,85 @@ class MapView(Layer):
         owner, factor = state
         # Подложка — пустая клетка: гекс растёт из неё, поэтому фон под
         # растущим спрайтом не просвечивает.
-        empty = cache.hex_sprite(0, **options)
+        empty = cache.hex_sprite(0, border=False, **options)
         x, y = self.screen_center(tile.col, tile.row)
         self._blit(empty, x, y, rect)
         if factor <= 0.01:
             return
-        sprite = cache.hex_sprite(owner, **options)
+        sprite = cache.hex_sprite(owner, border=False, **options)
         image = sprites.scaled_sprite(sprite, factor)
         self._blit(image, x, y, rect)
+
+    def _draw_borders(self, rect):
+        """Границы клеток одним блитом заранее собранной сетки.
+
+        Сетка не зависит ни от владельцев клеток, ни от анимаций, поэтому её
+        можно нарисовать один раз на карту и потом только класть на место.
+        Это важно: сглаженные полигоны на каждую клетку стоили бы около 20 мс
+        на кадр, а готовый блит — доли миллисекунды.
+        """
+        surface = self._border_surface()
+        if surface is None:
+            return
+        left, top = self._border_origin()
+        # Источник обрезаем сами: блит с исходным прямоугольником, уходящим
+        # в отрицательные координаты, молча не рисует ничего.
+        source = rect.move(-left, -top).clip(surface.get_rect())
+        if source.width <= 0 or source.height <= 0:
+            return
+        self.surface.blit(surface, (source.left + left, source.top + top),
+                          source)
+
+    def _border_origin(self):
+        """Куда класть сетку границ: экранная точка начала координат карты."""
+        return self.camera.world_to_screen(0, 0)
+
+    def _border_surface(self):
+        """Сетка границ в координатах карты, собранная один раз.
+
+        Каждое геометрическое ребро рисуется ровно один раз. Считать «свои»
+        рёбра по клетке и отдельно дорисовывать край оказалось ненадёжно:
+        на стыке крайней клетки с соседом ребро попадало в обе категории и
+        выходило двойным. Здесь рёбра сначала собираются в множество, и
+        повтор уже невозможен по построению.
+        """
+        key = (map_config.size, self.tilemap.cols, self.tilemap.rows,
+               theme.name)
+        if self._border_key == key:
+            return self._border_image
+
+        width = int(map_config.width) + 4
+        height = int(map_config.height) + 4
+        image = pg.Surface((width, height), pg.SRCALPHA)
+        # Предзаливка цветом шва с нулевой альфой. Без неё сглаженные края
+        # получаются темнее: gfxdraw на прозрачной поверхности записывает
+        # цвет, уже умноженный на альфу, и полупрозрачный пиксель выглядит
+        # почти чёрным. Из-за этого диагональные рёбра казались толще
+        # вертикальных — ровно та неровность, которую надо было убрать.
+        image.fill(theme.seam + (0,))
+        edges = set()
+        for row in range(self.tilemap.rows):
+            for col in range(self.tilemap.cols):
+                x, y = map_config.tile_center(col, row)
+                points = hexagon_from_steps(x, y, map_config.step_x,
+                                            map_config.step_y)
+                # Округление до целых: вершины всех клеток ложатся на одну
+                # пиксельную сетку, и стыки совпадают без ступенек.
+                points = [(int(round(px)), int(round(py))) for px, py in points]
+                for index in range(6):
+                    start, end = hex_edge_points(points, index)
+                    # Ключ не зависит от направления: сосед обходит то же
+                    # ребро в обратную сторону.
+                    edges.add(frozenset((start, end)))
+
+        for edge in sorted(tuple(sorted(e)) for e in edges):
+            start, end = edge
+            sprites.draw_border_segment(image, start, end,
+                                        SEAM_WIDTH, theme.seam)
+
+        self._border_image = image.convert_alpha()
+        self._border_key = key
+        return self._border_image
 
     def _blit(self, sprite, x, y, rect):
         """Кладёт спрайт по центру клетки, если он пересекает грязную область."""

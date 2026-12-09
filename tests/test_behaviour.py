@@ -46,7 +46,8 @@ def check_tiles_have_no_gaps(game):
 
     view = game.mapview
     surface = view.surface
-    radius = game.camera.zoom * 44
+    from config import map_config
+    radius = map_config.radius
     # Отступ от границы: пиксели ровно на стыке не считаем, там шов.
     inner_radius = radius - 2.5
     if inner_radius <= 2:
@@ -71,6 +72,91 @@ def check_tiles_have_no_gaps(game):
 
     check('между гексами нет прозрачных щелей (%d точек)' % checked,
           missing == 0, 'прозрачных точек: %d' % missing)
+
+
+def check_seam_uniform(game):
+    """Шов одинаковой толщины на всех шести направлениях и всех размерах.
+
+    Это главная защита от той неровности, из-за которой затевалась
+    переделка: вертикальные рёбра выходили вдвое толще наклонных, потому что
+    заливка и граница ложились на разные доли пикселя, а несглаженный
+    полигон на диагонали терял четверть толщины.
+
+    Чернила считаются как доля перекрытия шва вдоль нормали к ребру: так
+    измерение не зависит от того, под каким углом ребро пересекает пиксели.
+
+    Проверяются все три размера: на маленькой карте гекс крупный, и
+    неровность там почти не проявляется — ловить её надо на средней и
+    большой, где клетка мельче.
+    """
+    from hexawar.theme import theme
+
+    for size in ('S', 'M', 'L'):
+        game.new_game(size)
+        _check_seam_uniform_one(game, theme, size)
+
+
+def _check_seam_uniform_one(game, theme, size):
+    from config import map_config
+    from hexawar.core.hexshape import hexagon_from_steps
+
+    game.tilemap.clear()
+    game.mapview.invalidate_all()
+    game.renderer.draw()
+
+    view = game.mapview
+    surface = view.surface
+    fill_lum = sum(theme.tile_fill(0)) / 3
+    seam_lum = sum(theme.seam) / 3
+    if fill_lum - seam_lum < 5:
+        return
+
+    def ink(start, end):
+        length = ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** 0.5
+        if length < 1:
+            return None
+        nx = -(end[1] - start[1]) / length
+        ny = (end[0] - start[0]) / length
+        total = 0.0
+        steps = 20
+        for step in range(steps):
+            t = (step + 0.5) / steps
+            mx = start[0] + (end[0] - start[0]) * t
+            my = start[1] + (end[1] - start[1]) * t
+            for offset in range(-40, 41):
+                d = offset / 20.0
+                px = int(round(mx + nx * d))
+                py = int(round(my + ny * d))
+                if not (0 <= px < surface.get_width()
+                        and 0 <= py < surface.get_height()):
+                    continue
+                lum = sum(surface.get_at((px, py))[:3]) / 3
+                if lum < fill_lum - 1:
+                    total += (fill_lum - lum) / (fill_lum - seam_lum) / 20.0
+        return total / steps
+
+    by_direction = [[] for _ in range(6)]
+    for row in range(1, map_config.rows - 1):
+        for col in range(1, map_config.cols - 1):
+            cx, cy = view.screen_center(col, row)
+            points = hexagon_from_steps(cx, cy, map_config.step_x,
+                                        map_config.step_y)
+            for index in range(6):
+                value = ink(points[index], points[(index + 1) % 6])
+                if value is not None:
+                    by_direction[index].append(value)
+
+    means = [sum(values) / len(values) for values in by_direction if values]
+    check('швы замерены во всех направлениях (%s)' % size, len(means) == 6,
+          'направлений: %d' % len(means))
+    if len(means) < 6:
+        return
+    spread = max(means) / min(means) - 1
+    check('шов ровный на всех рёбрах (%s, разброс %d%%)'
+          % (size, round(spread * 100)),
+          spread < 0.15,
+          'толщины по направлениям: %s'
+          % ', '.join('%.2f' % value for value in means))
 
 
 def check_seam_is_single(game):
@@ -168,25 +254,27 @@ def main():
           game.camera.center_x < map_config.width
           and game.camera.center_y < map_config.height)
 
-    # --- зум держит точку под курсором ---
-    game.new_game('L')
-    camera = game.camera
-    camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 2.0)
-    before = camera.screen_to_world(300, 250)
-    camera.zoom_at(300, 250, 1.2)
-    after = camera.screen_to_world(300, 250)
-    check('зум держит точку под курсором',
-          abs(before[0] - after[0]) < 1.0 and abs(before[1] - after[1]) < 1.0,
-          '%s -> %s' % (before, after))
+    # --- зума нет: масштаб всегда единица ---
+    for size in ('S', 'M', 'L'):
+        game.new_game(size)
+        check('масштаб единица на карте %s' % size, game.camera.zoom == 1.0,
+              'зум %s' % game.camera.zoom)
 
-    game.new_game('S')
-    camera = game.camera
-    camera.zoom_at(camera.view_width / 2, camera.view_height / 2, 0.8)
-    centre_before = (camera.center_x, camera.center_y)
-    camera.zoom_at(200, 200, 1.02)
-    check('вписанная карта остаётся по центру после зума',
-          (camera.center_x, camera.center_y) == centre_before,
-          '%s -> %s' % (centre_before, (camera.center_x, camera.center_y)))
+    # --- поле вписывается в окно с полями ---
+    for size in ('S', 'M', 'L'):
+        game.new_game(size)
+        check('поле %s влезает в окно' % size,
+              map_config.width <= W and map_config.height <= H,
+              '%.0fx%.0f при окне %dx%d'
+              % (map_config.width, map_config.height, W, H))
+
+    # --- шаг сетки целый: от этого зависят ровные границы ---
+    for size in ('S', 'M', 'L'):
+        game.new_game(size)
+        check('шаг сетки %s целый' % size,
+              game.tilemap and float(map_config.step_y).is_integer()
+              and float(map_config.step_x).is_integer(),
+              'шаг %s/%s' % (map_config.step_x, map_config.step_y))
 
     # --- ход по правилам ---
     game.new_game('S')
@@ -254,6 +342,7 @@ def main():
     check('кадр собирается', True)
 
     check_tiles_have_no_gaps(game)
+    check_seam_uniform(game)
     check_seam_is_single(game)
 
     # --- полная партия кончается и показывает итоги ---

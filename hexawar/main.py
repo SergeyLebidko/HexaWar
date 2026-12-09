@@ -33,9 +33,6 @@ from config import map_config, load_preferences, save_preferences
 # экрана: при любом зуме карта едет с одинаковой скоростью под рукой.
 PAN_SPEED = 9
 
-# Во сколько раз меняется масштаб за один щелчок колеса.
-ZOOM_STEP = 1.12
-
 # Сколько миллисекунд «думает» компьютер. Пауза нужна не для расчётов
 # (перебор занимает десятые доли секунды), а чтобы игрок заметил ход.
 AI_DELAY_MS = 350
@@ -130,7 +127,7 @@ class Game:
         self.camera.set_map(width, height, fit=True)
         self.mapview.set_map(self.tilemap, self.camera)
         self.refresh_influence()
-        self.hud.set_stats(self.camera.zoom, self.tilemap.counts(), 0)
+        self.hud.set_stats(self.tilemap.counts())
         if not initial:
             self.renderer.invalidate_all()
 
@@ -147,8 +144,7 @@ class Game:
         self.hud.set_session(session.current, points,
                              min(current_moves, session.limit),
                              session.limit, session.over)
-        self.hud.set_stats(self.camera.zoom, self.tilemap.counts(),
-                           self.clock.get_fps())
+        self.hud.set_stats(self.tilemap.counts())
         self.hud.refresh()
 
     def _finish(self):
@@ -371,12 +367,9 @@ class Game:
             self.dragging = False
 
     def _on_wheel(self, event):
-        factor = ZOOM_STEP if event.y > 0 else 1 / ZOOM_STEP
-        # Координаты курсора при событии колеса SDL не передаёт — берём
-        # текущую позицию мыши.
-        self.camera.zoom_at(*pg.mouse.get_pos(), factor)
-        self.mapview.invalidate_all()
-        self._sync_stats()
+        # Зума больше нет: размер гекса подобран так, чтобы поле влезало в
+        # окно, и масштаб фиксирован. Колесо ничего не делает.
+        return
 
     def _run_action(self, action):
         if isinstance(action, tuple) and action[0] == 'size':
@@ -404,8 +397,7 @@ class Game:
                                          self.tilemap.cols, self.tilemap.rows))
 
     def _sync_stats(self):
-        self.hud.set_stats(self.camera.zoom, self.tilemap.counts(),
-                           self.clock.get_fps())
+        self.hud.set_stats(self.tilemap.counts())
         self.hud.refresh()
 
     def quit(self):

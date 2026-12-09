@@ -206,27 +206,19 @@ def main():
     check('запрещённый ход объясняет причину', game.hud.hint != '',
           'подсказка: %r' % game.hud.hint)
 
-    # --- прокрутка и зум ---
+    # --- размеры карты и отсутствие зума ---
     for size, cols in (('S', 9), ('M', 14), ('L', 19)):
         game.new_game(size)
         check('поле размера %s' % size, game.tilemap.cols == cols,
               '%d столбцов' % game.tilemap.cols)
 
-    game.new_game('L')
-    game.camera.zoom_at(700, 450, 2.0)
-    game.renderer.draw()
-    game.handle_event(pg.event.Event(
-        pg.MOUSEBUTTONDOWN, pos=(700, 500), button=2))
-    before_cam = (game.camera.center_x, game.camera.center_y)
-    move(game, (700, 400), rel=(0, -100), buttons=(0, 1, 0))
-    game.handle_event(pg.event.Event(
-        pg.MOUSEBUTTONUP, pos=(700, 400), button=2))
-    check('средняя кнопка прокручивает карту',
-          (game.camera.center_x, game.camera.center_y) != before_cam)
+    game.new_game('M')
+    check('масштаб всегда единица', game.camera.zoom == 1.0,
+          'зум %s' % game.camera.zoom)
 
-    before_zoom = game.camera.zoom
+    # Колесо больше не масштабирует: размер гекса задан геометрией карты.
     game.handle_event(pg.event.Event(pg.MOUSEWHEEL, x=0, y=1))
-    check('колесо приближает', game.camera.zoom > before_zoom)
+    check('колесо не меняет масштаб', game.camera.zoom == 1.0)
 
     # --- курсор над панелью ---
     game.new_game('S')

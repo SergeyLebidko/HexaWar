@@ -5,3 +5,6 @@ error.log
 context.md
 preferences.json
 screenshots/smoke-*.png
+figures_editor/selftest.png
+figures_editor/__pycache__/
+figures_editor/saved/

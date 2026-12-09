@@ -1,8 +1,12 @@
-"""Экран новой партии: размер поля и сторона игрока.
+"""Экран новой партии: размер поля, сторона игрока и лимит ходов.
 
 Показывается при запуске и по кнопке «Новая партия». Здесь же выбирается,
 за кого играет человек: белые всегда ходят первыми, чёрными — компьютер,
 но сторону игрока можно выбрать любую.
+
+Лимит ходов можно отключить. С лимитом партия кончается, когда оба игрока
+исчерпали свои ходы; без лимита — только когда ходить некуда ни одному,
+то есть когда всё поле разобрано и поделено.
 
 Вход в партию один — этот экран: отладочные переключатели размера и кисти
 из панели убраны, чтобы состояние поля менялось только здесь.
@@ -10,12 +14,13 @@
 import pygame as pg
 
 from config import MAP_SIZES, map_config
+from hexawar.core.session import MOVE_LIMITS
 from hexawar.fonts import fonts
 from hexawar.core.influence import BLACK, WHITE
 from hexawar.view.renderer import Layer
 from hexawar.settings import H, W
 from hexawar.theme import theme
-from hexawar.view.widgets import Button, draw_panel
+from hexawar.view.widgets import Button, Toggle, draw_panel
 
 # Подписи размеров: буква, полное название и число клеток.
 SIZE_LABELS = {
@@ -32,10 +37,10 @@ SIDE_LABELS = {
 
 
 class StartScreen(Layer):
-    """Карточка выбора размера поля и стороны игрока."""
+    """Карточка выбора размера поля, стороны игрока и лимита ходов."""
 
     CARD_WIDTH = 460
-    CARD_HEIGHT = 470
+    CARD_HEIGHT = 552
 
     def __init__(self, sc):
         Layer.__init__(self, sc)
@@ -43,7 +48,11 @@ class StartScreen(Layer):
         self.selected = map_config.size
         # За кого играет человек. Компьютер получает противоположную сторону.
         self.human_side = WHITE
-        self.buttons = self._build_buttons()
+        # Ограничивать ли партию числом ходов на игрока.
+        self.limit_moves = True
+        self.buttons = []
+        self.toggle = None
+        self._build_buttons()
 
     @property
     def card(self):
@@ -69,10 +78,17 @@ class StartScreen(Layer):
             buttons.append(Button(rect, SIDE_LABELS[side], ('side', side),
                                   font_size=18))
 
+        # Переключатель лимита — отдельной строкой под стороной: это не
+        # выбор из вариантов, а включение/выключение, и ползунок читается
+        # именно так.
+        self.toggle = Toggle((card.x + 40, side_top + 80,
+                              self.CARD_WIDTH - 80, 32),
+                             'Лимит ходов', 'toggle_limit')
+
         buttons.append(Button(
             (card.centerx - 110, card.bottom - 76, 220, 44),
             'Начать партию', 'start', primary=True, font_size=18))
-        return buttons
+        self.buttons = buttons
 
     def open(self):
         """Открывает экран, подтягивая текущие настройки в подсветку."""
@@ -97,6 +113,12 @@ class StartScreen(Layer):
             self._sync_active()
             self.invalidate(self.bounds)
 
+    def toggle_limit(self):
+        """Включает или отключает лимит ходов."""
+        self.limit_moves = not self.limit_moves
+        self._sync_active()
+        self.invalidate(self.bounds)
+
     def _sync_active(self):
         for button in self.buttons:
             if not isinstance(button.action, tuple):
@@ -106,17 +128,23 @@ class StartScreen(Layer):
                 button.active = value == self.selected
             elif kind == 'side':
                 button.active = value == self.human_side
+        if self.toggle is not None:
+            self.toggle.value = self.limit_moves
 
     def action_at(self, pos):
         for button in self.buttons:
             if button.hit(pos):
                 return button.action
+        if self.toggle is not None and self.toggle.hit(pos):
+            return self.toggle.action
         return None
 
     def set_hover(self, pos):
         changed = False
         for button in self.buttons:
             changed = button.set_hover(pos) or changed
+        if self.toggle is not None:
+            changed = self.toggle.set_hover(pos) or changed
         if changed:
             self.invalidate(self.bounds)
 
@@ -146,19 +174,27 @@ class StartScreen(Layer):
         self._sync_active()
         for button in self.buttons:
             button.draw(self.surface)
+        if self.toggle is not None:
+            self.toggle.draw(self.surface)
 
         # Под выбором — расшифровка, чтобы не решать вслепую.
         name, cells = SIZE_LABELS[self.selected]
         caption = '%s, %s клеток' % (name, cells)
-        self._hint(caption, card.y + 322)
+        self._hint(caption, card.y + 368)
 
         # Кто какими играет и кто ходит первым.
         if self.human_side == WHITE:
             roles = 'Вы играете белыми, компьютер — чёрными'
         else:
             roles = 'Вы играете чёрными, компьютер — белыми'
-        self._hint(roles, card.y + 348)
-        self._hint('Белые всегда ходят первыми', card.y + 372)
+        self._hint(roles, card.y + 392)
+        self._hint('Белые всегда ходят первыми', card.y + 414)
+
+        # Чем обернётся выбранный лимит: без него партия идёт до конца поля.
+        limit_hint = ('Партия до %d ходов на игрока' % MOVE_LIMITS[self.selected]
+                      if self.limit_moves
+                      else 'Без лимита: до конца поля')
+        self._hint(limit_hint, card.y + 442)
 
     def _label(self, text, y):
         """Подпись раздела внутри карточки."""

@@ -131,3 +131,68 @@ class Button:
 
         text = self.font.render(self.label, True, text_color)
         surface.blit(text, text.get_rect(center=rect.center))
+
+
+class Toggle:
+    """Переключатель с подписью и ползунком.
+
+    Состояние возвращается вместе с действием: экран сам решает, что делать,
+    а виджет только рисует и сообщает факт клика. Внешний вид намеренно
+    отличается от кнопок выбора — ползунок читается как «включено/выключено»,
+    а не как ещё один вариант в ряду.
+    """
+
+    TRACK_WIDTH = 46
+    TRACK_HEIGHT = 24
+    KNOB_PAD = 3
+
+    def __init__(self, rect, label, action, font_size=16):
+        self.rect = pg.Rect(rect)
+        self.label = label
+        self.action = action
+        self.value = False
+        self.hover = False
+        self.font = fonts.semibold(font_size)
+
+    def hit(self, pos):
+        """Кликабельна вся строка вместе с подписью: целиться в ползунок
+        неудобно, а подпись — очевидная часть того же переключателя."""
+        return self.rect.collidepoint(pos)
+
+    def set_hover(self, pos):
+        hover = self.hit(pos)
+        if hover != self.hover:
+            self.hover = hover
+            return True
+        return False
+
+    @property
+    def track(self):
+        """Прямоугольник ползунка справа в строке."""
+        return pg.Rect(
+            self.rect.right - self.TRACK_WIDTH,
+            self.rect.centery - self.TRACK_HEIGHT // 2,
+            self.TRACK_WIDTH, self.TRACK_HEIGHT)
+
+    def draw(self, surface):
+        label_color = (theme['text_primary'] if self.hover or self.value
+                       else theme['text_secondary'])
+        text = self.font.render(self.label, True, label_color)
+        surface.blit(text, text.get_rect(midleft=self.rect.midleft))
+
+        track = self.track
+        fill = (theme['button_primary'] if self.value
+                else theme['button_secondary'])
+        if self.hover and not self.value:
+            fill = theme['button_secondary_hover']
+        pg.draw.rect(surface, fill, track, border_radius=track.height // 2)
+        if not self.value:
+            pg.draw.rect(surface, theme['button_border'], track, width=1,
+                         border_radius=track.height // 2)
+
+        radius = track.height // 2 - self.KNOB_PAD
+        knob_x = (track.right - self.KNOB_PAD - radius if self.value
+                  else track.left + self.KNOB_PAD + radius)
+        knob_color = (theme['button_primary_text'] if self.value
+                      else theme['button_secondary_text'])
+        pg.draw.circle(surface, knob_color, (knob_x, track.centery), radius)

@@ -23,6 +23,7 @@ from hexawar.view.background import Background  # noqa: E402
 from hexawar.view.camera import Camera  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
+from hexawar.view.start_screen import StartScreen  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
 
@@ -73,6 +74,15 @@ def main():
     renderer.draw()
     save(sc, 'preview-large.png')
 
+    # Экран новой партии: видно выбор размера, стороны и переключатель
+    # лимита ходов.
+    sc, view, hud, renderer = build('M')
+    screen = StartScreen(sc)
+    screen.open()
+    renderer.layers.append(screen)
+    renderer.invalidate_all()
+    renderer.draw()
+    save(sc, 'preview-start.png')
 
     pg.quit()
 

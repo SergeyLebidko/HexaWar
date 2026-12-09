@@ -150,5 +150,57 @@ class PassTurnTest(unittest.TestCase):
         self.assertEqual(make_session(limit=DEFAULT_LIMIT).limit, DEFAULT_LIMIT)
 
 
+class NoLimitTest(unittest.TestCase):
+    """Партия без лимита: кончается только когда ходить некуда."""
+
+    def test_unlimited_flag(self):
+        session = make_session(limit=None)
+        self.assertTrue(session.unlimited)
+        self.assertIsNone(session.limit_for(WHITE))
+
+    def test_play_does_not_count_down(self):
+        """Без лимита счётчик ходов не ограничивает игру."""
+        session = make_session(limit=None)
+        for col in range(3):
+            session.play(col, 0)
+            session.pass_turn()
+        self.assertFalse(session.over)
+        self.assertIsNone(session.limit_for(WHITE))
+
+    def test_game_does_not_end_by_move_count(self):
+        """Много ходов без лимита не заканчивают партию сами по себе."""
+        session = make_session(limit=None)
+        for step in range(12):
+            self.assertFalse(session.over, 'партия кончилась на шаге %d' % step)
+            moves = available_moves(session.tilemap, session.current)
+            if not moves:
+                session.pass_turn()
+                continue
+            session.play(*moves[0])
+
+    def test_game_ends_when_nobody_can_move(self):
+        """Когда всё поле занято, партия кончается и без лимита."""
+        tilemap = TileMap(3, 3)
+        for row in range(3):
+            for col in range(3):
+                tilemap.set_owner(col, row, WHITE)
+        session = Session(tilemap, limit=None)
+        self.assertTrue(session.over)
+        self.assertIn('играть некуда', session.finish_reason)
+
+    def test_limit_still_ends_when_enabled(self):
+        """С лимитом партия кончается по исчерпанию ходов, как раньше."""
+        session = make_session(limit=2)
+        for col, row in ((1, 1), (7, 6), (2, 2), (6, 6)):
+            session.play(col, row)
+        self.assertTrue(session.over)
+        self.assertIn('лимит', session.finish_reason)
+
+    def test_summary_reports_no_limit(self):
+        """Итоги несут признак отсутствия лимита для карточки результатов."""
+        session = make_session(limit=None)
+        self.assertIsNone(session.summary()['limit'])
+
+
 if __name__ == '__main__':
     unittest.main()

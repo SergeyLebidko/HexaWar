@@ -101,6 +101,15 @@ def main():
     check('кнопка L выбирает большое поле',
           game.start_screen.selected == 'L')
 
+    # --- переключатель лимита ходов ---
+    check('по умолчанию лимит включён', game.start_screen.limit_moves)
+    toggle = game.start_screen.toggle
+    click(game, toggle.rect.center)
+    check('клик по переключателю отключает лимит',
+          not game.start_screen.limit_moves)
+    click(game, toggle.rect.center)
+    check('повторный клик включает лимит', game.start_screen.limit_moves)
+
     # Клик мимо кнопок не должен начинать партию.
     click(game, (5, 880))
     check('клик мимо кнопки не начинает партию', game.session is None)
@@ -149,6 +158,23 @@ def main():
     check('кнопки витрины в панели нет',
           not any('Витрина' in label for label in hud_buttons),
           str(list(hud_buttons)))
+
+    # --- партия без лимита ---
+    game.start_screen.open()
+    if game.start_screen.limit_moves:
+        game.start_screen.toggle_limit()
+    game.new_game('S', human_side=2, limit_moves=False)
+    check('без лимита партия создаётся',
+          game.session is not None and game.session.unlimited,
+          'лимит %s' % (game.session.limit if game.session else '—'))
+    check('без лимита нет ограничения ходов',
+          game.session.limit_for(2) is None)
+    check('панель без лимита показывает просто номер хода',
+          game.hud._move_text() == 'ход 1', game.hud._move_text())
+
+    game.new_game('S', human_side=2, limit_moves=True)
+    check('с лимитом панель показывает «из»',
+          game.hud._move_text() == 'ход 1 из 25', game.hud._move_text())
 
     # --- счёт стоит по центру панели ---
     # Место счёта не должно зависеть от длины чисел: строку перерисовывают

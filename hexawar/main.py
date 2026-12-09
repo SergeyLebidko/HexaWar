@@ -95,12 +95,15 @@ class Game:
 
     # --- партия --------------------------------------------------------
 
-    def new_game(self, size, human_side=None):
+    def new_game(self, size, human_side=None, limit_moves=True):
         """Начинает новую партию выбранного размера.
 
         human_side — за кого играет человек; компьютер получает другую
         сторону. Белые всегда ходят первыми, поэтому если человек выбрал
         чёрных, первый ход делает компьютер.
+
+        limit_moves=False отключает ограничение по ходам: партия тогда идёт,
+        пока ходить есть куда обоим.
         """
         if human_side in (BLACK, WHITE):
             self.human_side = human_side
@@ -109,8 +112,8 @@ class Game:
             return
         cache.clear()
         self.reset_map()
-        self.session = Session(self.tilemap,
-                              limit=MOVE_LIMITS.get(size, MOVE_LIMITS['M']))
+        limit = MOVE_LIMITS.get(size, MOVE_LIMITS['M']) if limit_moves else None
+        self.session = Session(self.tilemap, limit=limit)
         self.start_screen.close()
         self.result_screen.visible = False
         self._ai_delay = 0
@@ -139,11 +142,15 @@ class Game:
         self.refresh_influence()
         points = session.points()
         # Показываем ходы того, чья сейчас очередь: у сторон лимиты считаются
-        # независимо, и общий номер хода в партии путал бы.
+        # независимо, и общий номер хода в партии путал бы. Без лимита
+        # ограничивать номер нечем — он растёт свободно.
         current_moves = session.moves.get(session.current, 0) + 1
+        if session.limit is None:
+            move_number = current_moves
+        else:
+            move_number = min(current_moves, session.limit)
         self.hud.set_session(session.current, points,
-                             min(current_moves, session.limit),
-                             session.limit, session.over)
+                             move_number, session.limit, session.over)
         self.hud.set_stats(self.tilemap.counts())
         self.hud.refresh()
 
@@ -376,9 +383,12 @@ class Game:
             self.start_screen.select_size(action[1])
         elif isinstance(action, tuple) and action[0] == 'side':
             self.start_screen.select_side(action[1])
+        elif action == 'toggle_limit':
+            self.start_screen.toggle_limit()
         elif action == 'start':
             self.new_game(self.start_screen.selected,
-                          self.start_screen.human_side)
+                          self.start_screen.human_side,
+                          self.start_screen.limit_moves)
         elif action == 'new_game':
             # Из карточки итогов и из панели — сначала выбор размера.
             self.result_screen.visible = False

@@ -4,13 +4,14 @@
 сколько ходов сделано и закончилась ли игра, но ничего не знает про
 отрисовку: благодаря этому её можно прогнать целиком в тестах, без окна.
 
-Правила конца (согласованы с заказчиком):
+Правила конца:
 
-* у каждого игрока ограниченное число ходов (лимит задаётся при создании);
+* у каждого игрока может быть ограниченное число ходов (лимит задаётся при
+  создании; ``limit=None`` отключает его совсем);
 * если игрок не может ходить — ход переходит противнику (пропуск);
-* игра кончается, когда у обоих не осталось ходов или когда лимит
-  исчерпан у обоих. Лимит считается по сделанным ходам, а не по номеру
-  хода в партии: пропуск не съедает попытку.
+* с лимитом игра кончается, когда он исчерпан у обоих; без лимита —
+  только когда ходить не может никто. Лимит считается по сделанным ходам,
+  а не по номеру хода в партии: пропуск не съедает попытку.
 
 Очки считаются в момент окончания: свои гексы плюс пустые клетки под
 своим контролем. Это же число видно в панели по ходу партии.
@@ -42,6 +43,7 @@ class Session:
 
     def __init__(self, tilemap, limit=DEFAULT_LIMIT, first=FIRST):
         self.tilemap = tilemap
+        # None означает «без лимита»: партия идёт, пока есть куда ходить.
         self.limit = limit
         self.current = first
         self.moves = {BLACK: 0, WHITE: 0}
@@ -54,22 +56,29 @@ class Session:
 
         # Партия без ходов или без единой доступной клетки не начинается
         # вовсе. Иначе игрок видел бы поле, но не мог сделать ни шага.
-        if self.limit_for(first) <= 0:
+        if self.limit_for(first) == 0:
             self._end('лимит ходов исчерпан')
         elif not has_moves(tilemap, first):
             self._end('играть некуда')
 
     # --- ходы ----------------------------------------------------------
 
+    @property
+    def unlimited(self):
+        """Игра идёт без ограничения по числу ходов."""
+        return self.limit is None
+
     def limit_for(self, owner):
-        """Сколько ходов осталось игроку."""
+        """Сколько ходов осталось игроку; None — если лимита нет."""
+        if self.unlimited:
+            return None
         return max(0, self.limit - self.moves.get(owner, 0))
 
     def can_play(self, owner):
         """Может ли игрок сделать ход: не кончились ходы и есть куда ставить."""
         if self.over:
             return False
-        if self.limit_for(owner) <= 0:
+        if self.limit_for(owner) == 0:
             return False
         return has_moves(self.tilemap, owner)
 
@@ -81,7 +90,7 @@ class Session:
         """
         if self.over:
             return Report(reason='партия окончена')
-        if self.limit_for(self.current) <= 0:
+        if self.limit_for(self.current) == 0:
             return Report(reason='ходы кончились')
 
         report = apply_placement(self.tilemap, col, row, self.current)
@@ -110,7 +119,8 @@ class Session:
             if self.can_play(self.current):
                 return
 
-        if all(self.limit_for(side) <= 0 for side in (BLACK, WHITE)):
+        if not self.unlimited and all(
+                self.limit_for(side) == 0 for side in (BLACK, WHITE)):
             self._end('лимит ходов исчерпан')
         else:
             self._end('играть некуда')
@@ -146,6 +156,7 @@ class Session:
             'winner': self.winner(),
             'reason': self.finish_reason,
             'moves': dict(self.moves),
+            'limit': self.limit,
         }
 
     def __repr__(self):

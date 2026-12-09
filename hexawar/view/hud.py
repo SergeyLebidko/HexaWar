@@ -157,9 +157,8 @@ class Hud(Layer):
         self.surface.blit(text, text.get_rect(midleft=(x, center_y)))
         x += text.get_width() + 18
 
-        move = fonts.medium(14).render(
-            'ход %d из %d' % (self.move_number, self.limit),
-            True, theme['text_secondary'])
+        move = fonts.medium(14).render(self._move_text(),
+                                       True, theme['text_secondary'])
         self.surface.blit(move, move.get_rect(midleft=(x, center_y)))
 
         # Счёт с разбивкой: видно, сколько дали гексы и сколько звёзды.
@@ -167,6 +166,16 @@ class Hud(Layer):
         # подписи хода: счёт — главная информация строки, и его место
         # должно быть постоянным.
         self._draw_score_centered(center_y)
+
+    def _move_text(self):
+        """Подпись хода: с лимитом — «ход N из M», без него — просто номер.
+
+        Без лимита партия кончается только когда ходить некуда, поэтому
+        показывать «из M» нечего: остаётся порядковый номер хода.
+        """
+        if self.limit is None:
+            return 'ход %d' % self.move_number
+        return 'ход %d из %d' % (self.move_number, self.limit)
 
     # Размеры блока счёта. Счёт — главное табло партии, поэтому он крупнее
     # служебных подписей: иконки, числа и метка фракции заметно больше, чем

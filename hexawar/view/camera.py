@@ -13,6 +13,11 @@ import pygame as pg
 
 from hexawar.settings import H, W
 
+# Какая доля поля обязана оставаться в окне при сдвиге. Поле можно уводить
+# под панель и за края, но не дальше: иначе игрок «терял» бы карту и не
+# понимал, куда она делась.
+KEEP_VISIBLE = 2 / 3
+
 
 class Camera:
     def __init__(self):
@@ -91,26 +96,50 @@ class Camera:
         self.clamp()
 
     def clamp(self):
-        """Не даёт обзору выйти за карту; маленькую карту центрирует.
+        """Держит обзор так, чтобы поле не ушло из вида целиком.
+
+        Поле можно двигать в любую сторону, даже под панель и за края окна:
+        это нужно, чтобы освободить место для палитры фигур. Ограничение
+        одно — в окне должно оставаться видно не меньше доли поля
+        (``KEEP_VISIBLE``). По каждой оси отдельно: так проще проверить и
+        понятнее, чем считать видимую площадь.
 
         Центр привязывается к целому пикселю. Иначе у карты с нечётной
-        шириной (большая — 1219 px) центр приходится на полпикселя, и все
-        клетки на экране сдвигаются на 0.5 px. Заливка и границы тогда
-        ложатся на разные доли пикселя, и шов снова становится неровным.
-        Сдвиг центра на полпикселя незаметен, а ровность границ возвращает.
+        шириной центр приходится на полпикселя, и все клетки на экране
+        сдвигаются на 0.5 px. Заливка и границы тогда ложатся на разные
+        доли пикселя, и шов снова становится неровным. Сдвиг центра на
+        полпикселя незаметен, а ровность границ возвращает.
         """
-        half_w = self.view_width / 2 / self.zoom
-        half_h = self.view_height / 2 / self.zoom
+        self.center_x = self._clamp_axis(self.center_x, self.map_width,
+                                         self.view_left, self.view_right)
+        self.center_y = self._clamp_axis(self.center_y, self.map_height,
+                                         self.view_top, self.view_bottom)
 
-        if self.map_width <= half_w * 2:
-            self.center_x = self.map_width / 2
+    def _clamp_axis(self, center, size, view_start, view_end):
+        """Ограничивает центр обзора по одной оси.
+
+        Считаем в координатах экрана: где стоит поле и сколько его видно
+        при заданном центре. Разрешено всё, при чём видимая часть не меньше
+        ``KEEP_VISIBLE`` от размера поля.
+        """
+        if size <= 0:
+            return center
+
+        middle = (view_start + view_end) / 2
+        # Левый край поля на экране при текущем центре обзора.
+        left = middle - center
+
+        # Уводить можно, пока видимая часть не меньше доли поля. Крайние
+        # положения левого края: при сдвиге влево от поля остаётся keep,
+        # при сдвиге вправо — тот же кусок должен начинаться до конца окна.
+        keep = size * KEEP_VISIBLE
+        min_left = view_start + keep - size
+        max_left = view_end - keep
+
+        if min_left > max_left:
+            # Поле меньше, чем нужно оставить видимым: держим по центру.
+            left = middle - size / 2
         else:
-            self.center_x = max(half_w, min(self.map_width - half_w, self.center_x))
+            left = max(min_left, min(max_left, left))
 
-        if self.map_height <= half_h * 2:
-            self.center_y = self.map_height / 2
-        else:
-            self.center_y = max(half_h, min(self.map_height - half_h, self.center_y))
-
-        self.center_x = round(self.center_x)
-        self.center_y = round(self.center_y)
+        return round(middle - left)

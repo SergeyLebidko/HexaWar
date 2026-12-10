@@ -22,6 +22,8 @@ from hexawar.view.background import Background
 from hexawar.view.camera import Camera
 from hexawar.view.hud import HUD_HEIGHT, Hud
 from hexawar.view.mapview import MapView
+from hexawar.view.palette import (Palette, PaletteToggle,
+                                  ResetViewButton)
 from hexawar.view.renderer import Renderer
 from hexawar.view.result_screen import ResultScreen
 from hexawar.view.start_screen import StartScreen
@@ -77,9 +79,15 @@ class Game:
         self.mapview.set_animator(self.animator)
         self.start_screen = StartScreen(sc)
         self.result_screen = ResultScreen(sc)
+        # Палитра фигур и её кнопки плавают над полем. Порядок слоёв важен:
+        # панель должна быть выше карты, иначе её закроют гексы.
+        self.palette = Palette(sc)
+        self.palette_toggle = PaletteToggle(sc)
+        self.reset_view_button = ResetViewButton(sc)
         self.background = Background(sc)
         self.renderer = Renderer(sc, self.background,
-                                 [self.mapview, self.hud,
+                                 [self.mapview, self.hud, self.palette,
+                                  self.palette_toggle, self.reset_view_button,
                                   self.start_screen, self.result_screen])
 
         self.session = None
@@ -290,6 +298,12 @@ class Game:
     def _on_key_down(self, event):
         key = event.key
         if key == pg.K_ESCAPE:
+            # Открытая палитра закрывается первой: игрок ждёт этого, а не
+            # выхода из игры.
+            if self.palette.visible:
+                self.palette.close()
+                self.renderer.invalidate_all()
+                return
             if self.result_screen.visible or self.start_screen.visible:
                 # Из карточки итогов Esc возвращает к выбору размера: так
                 # проще начать заново, чем искать кнопку.
@@ -312,8 +326,13 @@ class Game:
                     return
                 break
         else:
+            changed = any(layer.set_hover(event.pos) for layer in
+                          (self.palette_toggle, self.reset_view_button,
+                           self.palette))
             if self.hud.set_hover(event.pos):
-                self.hud.refresh()
+                changed = True
+            if changed:
+                self.renderer.invalidate_all()
 
         if self.dragging:
             self.camera.pan(-event.rel[0], -event.rel[1])
@@ -322,6 +341,12 @@ class Game:
             return
 
         if self._blocked():
+            return
+
+        # Курсор над палитрой не подсвечивает клетку под ней: панель
+        # перекрывает карту, и подсветка была бы не видна.
+        if self.palette.visible and self.palette.panel_rect.collidepoint(event.pos):
+            self.mapview.set_hover(None)
             return
 
         # Курсор над панелью не должен подсвечивать гекс: панель перекрывает
@@ -344,7 +369,11 @@ class Game:
 
     def _on_mouse_down(self, event):
         if event.button != pg.BUTTON_LEFT:
-            if event.button == pg.BUTTON_MIDDLE and not self._blocked():
+            # Правая кнопка двигает поле: так его можно увести из-под
+            # палитры. Средняя оставлена на тот же случай — привычка из
+            # браузеров, и обе работают одинаково.
+            if (event.button in (pg.BUTTON_RIGHT, pg.BUTTON_MIDDLE)
+                    and not self._blocked()):
                 self.dragging = True
             return
 
@@ -355,6 +384,15 @@ class Game:
                 action = screen.action_at(event.pos)
                 if action is not None:
                     self._run_action(action)
+                return
+
+        # Кнопки у краёв и палитра лежат поверх карты: клик по ним не
+        # должен ставить гекс в клетку под ними.
+        for layer in (self.palette_toggle, self.reset_view_button,
+                      self.palette):
+            action = layer.action_at(event.pos)
+            if action is not None:
+                self._run_action(action)
                 return
 
         # Панель перехватывает клики целиком: иначе нажатие на пустое место
@@ -370,7 +408,7 @@ class Game:
             self._human_move(*cell)
 
     def _on_mouse_up(self, event):
-        if event.button == pg.BUTTON_MIDDLE:
+        if event.button in (pg.BUTTON_RIGHT, pg.BUTTON_MIDDLE):
             self.dragging = False
 
     def _on_wheel(self, event):
@@ -385,6 +423,15 @@ class Game:
             self.start_screen.select_side(action[1])
         elif action == 'toggle_limit':
             self.start_screen.toggle_limit()
+        elif action == 'toggle_palette':
+            self.palette.toggle()
+            self.renderer.invalidate_all()
+        elif action == 'reset_view':
+            self.camera.set_map(map_config.width, map_config.height)
+            self.mapview.invalidate_all()
+            self.renderer.invalidate_all()
+        elif isinstance(action, tuple) and action[0] == 'pick':
+            self.palette.select(action[1])
         elif action == 'start':
             self.new_game(self.start_screen.selected,
                           self.start_screen.human_side,

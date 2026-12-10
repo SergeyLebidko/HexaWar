@@ -23,6 +23,8 @@ from hexawar.view.background import Background  # noqa: E402
 from hexawar.view.camera import Camera  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
+from hexawar.view.palette import (Palette, PaletteToggle,  # noqa: E402
+                                  ResetViewButton)
 from hexawar.view.start_screen import StartScreen  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
@@ -49,7 +51,13 @@ def build(size='M'):
     hud.set_stats(tilemap.counts())
     from hexawar.core.scoring import Score
     hud.set_session(2, {1: Score(6, 3), 2: Score(4, 1)}, 1, 40, False)
-    renderer = Renderer(sc, Background(sc), [view, hud])
+    # Палитра и кнопки вида: игрок видит их на любом кадре, значит превью
+    # без них показывало бы не то, что есть в игре.
+    palette = Palette(sc)
+    palette.open()
+    renderer = Renderer(sc, Background(sc),
+                        [view, hud, palette, PaletteToggle(sc),
+                         ResetViewButton(sc)])
     return sc, view, hud, renderer
 
 

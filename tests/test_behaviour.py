@@ -183,6 +183,42 @@ def count_hexes_under_enemy_control(game):
     return bad
 
 
+def check_view_can_shift(game):
+    """Поле можно сдвинуть в любую сторону, но не потерять целиком.
+
+    Сдвиг нужен, чтобы увести поле из-под палитры фигур. Раньше камера
+    центрировала карту, если она меньше окна, и сдвиг не работал вовсе.
+    """
+    from hexawar.view.camera import KEEP_VISIBLE
+
+    for size in ('S', 'M', 'L'):
+        game.new_game(size)
+        camera = game.camera
+        centre = (camera.center_x, camera.center_y)
+
+        shifted = {}
+        for name, (dx, dy) in (('влево', (-1, 0)), ('вправо', (1, 0)),
+                               ('вверх', (0, -1)), ('вниз', (0, 1))):
+            camera.center_x, camera.center_y = centre
+            camera.pan(dx * 10000, dy * 10000)
+            shifted[name] = (camera.center_x, camera.center_y)
+
+        check('поле можно сдвинуть в любую сторону (%s)' % size,
+              all(position != centre for position in shifted.values()),
+              'центр %s, края %s' % (centre, shifted))
+
+        # Главное: после крайнего сдвига поле всё ещё пересекает окно
+        # достаточно, чтобы игрок его нашёл.
+        for name, (cx, cy) in shifted.items():
+            left = (game.camera.view_left + game.camera.view_right) / 2 \
+                - cx
+            visible_x = min(left + camera.map_width,
+                            camera.view_right) - max(left, camera.view_left)
+            check('после сдвига %s поле остаётся в окне (%s)' % (name, size),
+                  visible_x >= camera.map_width * KEEP_VISIBLE - 2,
+                  'видно %.0f из %.0f' % (visible_x, camera.map_width))
+
+
 def check_seam_is_single(game):
     """На границе двух гексов ровно одна тёмная полоса, а не две.
 
@@ -367,6 +403,7 @@ def main():
 
     check_tiles_have_no_gaps(game)
     check_seam_uniform(game)
+    check_view_can_shift(game)
     check_seam_is_single(game)
 
     # --- полная партия кончается и показывает итоги ---

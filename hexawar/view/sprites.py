@@ -284,10 +284,10 @@ def _dot_positions(count, radius, dot=4):
         return [(0.0, 0.0)]
     if count == 2:
         # spread — смещение каждой точки от центра, поэтому расстояние
-        # между ними вдвое больше. 1.15 диаметра — точки стоят вплотную,
-        # но не слипаются: пара читается как «два», а не как два отдельных
-        # маркера по краям клетки.
-        spread = dot * 1.15
+        # между ними вдвое больше. Множитель задан константой: при мелких
+        # точках пару приходится раздвигать сильнее, иначе две точки
+        # слипаются в одну вытянутую и двойка не читается.
+        spread = dot * DOT_PAIR_SPREAD
         return [(-spread, 0.0), (spread, 0.0)]
     positions = []
     for index in range(count):
@@ -320,9 +320,40 @@ def _star_sprite(size, color):
     return icon
 
 
+# Размер звезды контроля относительно радиуса гекса.
+#
+# История правок: 0.9 занимала почти весь центр, и на клетке не оставалось
+# места для значка фигуры; 0.75 освободила угол; 0.62 и 0.55 сделали маркеры
+# спокойнее, чтобы поле читалось ровнее. Дальше уменьшать не стоит: на
+# большой карте звезда и так 20 px, и при меньшем размере контроль перестаёт
+# отличаться формой от пары точек силы.
+STAR_SIZE_RATIO = 0.55
+
+# Радиус точки силы в пикселях при масштабе 1.0.
+#
+# Уменьшен вместе со звездой, но заметно слабее: звезда ушла с 0.9 до 0.55
+# радиуса гекса, точки — только с 4.0 до 3.4 пикселя. Так звезда остаётся
+# крупнее точки в 7–11 раз, и контроль виден издалека. Пропорциональное
+# уменьшение стёрло бы разницу «звезда против двух точек».
+DOT_RADIUS = 3.4
+
+# Разнос пары точек: смещение каждой от центра в диаметрах точки.
+DOT_PAIR_SPREAD = 1.25
+
+
+def _star_size(radius):
+    """Диаметр звезды контроля для гекса заданного радиуса."""
+    return max(8, int(round(radius * STAR_SIZE_RATIO)))
+
+
+def _dot_radius(scale):
+    """Радиус точки силы для текущего масштаба."""
+    return max(3, int(round(DOT_RADIUS * scale)))
+
+
 def _draw_star(layer, cx, cy, radius, color, scale):
     """Звезда контроля: контур в цвет стороны, при нужде с обводкой."""
-    size = max(8, int(round(radius * 0.9)))
+    size = _star_size(radius)
     icon = _star_sprite(size, color)
     layer.blit(icon, (int(cx - size / 2), int(cy - size / 2)))
 
@@ -344,7 +375,7 @@ def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
     if abs(net) >= CONTROL_AT:
         if edge:
             # Обводка — та же звезда чуть крупнее, нарисованная цветом края.
-            halo_size = max(10, int(round(radius * 0.9)))
+            halo_size = _star_size(radius) + 2
             halo = _star_sprite(halo_size, edge)
             # Утолщаем контур: несколько смещённых копий дают ореол.
             for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -355,7 +386,7 @@ def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
 
     count = min(6, abs(net))
     marker_radius = radius * 0.30
-    dot = max(3, int(round(4.0 * scale)))
+    dot = _dot_radius(scale)
     for dx, dy in _dot_positions(count, marker_radius, dot):
         pos = (int(cx + dx), int(cy + dy))
         if edge:
@@ -412,7 +443,7 @@ def draw_marker_transition(layer, cx, cy, radius, before, after, t,
         return
 
     # Обе стороны — точки: переезд с раздваиванием.
-    dot = max(3, int(round(4.0 * scale)))
+    dot = _dot_radius(scale)
     marker_radius = radius * 0.30
     start_count = min(6, abs(before)) if before else 0
     end_count = min(6, abs(after)) if after else 0

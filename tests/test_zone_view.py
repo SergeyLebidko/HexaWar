@@ -89,11 +89,18 @@ class MarkerSpriteTest(unittest.TestCase):
 
         При пороге 3 контролем считается уже перевес три, поэтому точки
         проверяются на силе 1 и 2 — дальше рисуется звезда.
+
+        Площадь считается от настоящего радиуса точки, а не от прежней
+        четвёрки: размер маркеров настраивается, и зашитое число ломало бы
+        проверку при каждой правке.
         """
+        from hexawar.view.sprites import _dot_radius
+
+        radius = _dot_radius(1.0)
+        spot = 3.14 * radius * radius
         for net in (1, 2):
             sprite = cache.zone_sprite(net, 0)
             dots = opaque_pixels(sprite, theme['ink'])
-            spot = 3.14 * 4 * 4
             self.assertAlmostEqual(dots / spot, net, delta=net * 0.5,
                                    msg='при силе %d не %d точек' % (net, net))
 

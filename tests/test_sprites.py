@@ -7,6 +7,7 @@
 Тесты собирают настоящие спрайты через кэш, поэтому ловят изменения формы,
 заливки и объёма — то, что видно только на картинке.
 """
+import math
 import os
 import sys
 import unittest
@@ -210,6 +211,64 @@ class SeamAndSizeTest(unittest.TestCase):
         highlighted = sprite_colors(0, hover=True)
         self.assertIn(theme['hover_glow'], highlighted)
         self.assertTrue(normal.issubset(highlighted))
+
+
+class StarSizeTest(unittest.TestCase):
+    """Размер звезды контроля.
+
+    Звезда занимает центр клетки, где ещё должны поместиться значок фигуры
+    и точки силы. Пока она была 0.9 радиуса, свободного угла не оставалось.
+    """
+
+    def test_ratio_is_compact(self):
+        """Звезда компактна, но остаётся заметно крупнее точки силы.
+
+        Порог не абсолютный: важно соотношение. Звезда уменьшалась дважды
+        (0.9 → 0.75 → 0.62), и каждый раз предел задавало одно и то же —
+        чтобы контроль читался формой, а не только размером.
+
+        Проверка идёт по большой карте: там гекс мельче всего, и звезда
+        получается самой маленькой. Если соотношение держится там, то на
+        остальных картах оно тем более в порядке.
+        """
+        from config import MAP_SIZES
+        from hexawar.view.sprites import DOT_RADIUS, _star_size
+
+        dot = max(3, int(round(DOT_RADIUS)))
+        worst = min(_star_size(spec['step_y'] / 1.5)
+                    for spec in MAP_SIZES.values())
+        self.assertGreaterEqual(worst, dot * 6,
+                                'звезда %d px всего в %.1f раз крупнее точки %d'
+                                % (worst, worst / dot, dot))
+
+    def test_star_grows_with_radius(self):
+        from hexawar.view.sprites import _star_size
+
+        self.assertLess(_star_size(30), _star_size(44))
+        self.assertLess(_star_size(44), _star_size(60))
+
+    def test_star_leaves_corner_for_icon(self):
+        """В углу гекса остаётся место под значок фигуры.
+
+        Значок — кружок в правом нижнем углу. Проверяем, что он не
+        пересекается со звездой: расстояние от центра значка до звезды
+        больше суммы их радиусов.
+        """
+        from hexawar.view.sprites import _star_size
+
+        for step_x, step_y in ((104, 90), (76, 66), (62, 54)):
+            with self.subTest(step=(step_x, step_y)):
+                radius = step_y / 1.5
+                star_half = _star_size(radius) / 2
+                # Центр значка — 60% полуширины и полувысоты гекса.
+                icon_x = step_x / 2 * 0.60
+                icon_y = step_y / 2 * 0.60
+                gap = math.hypot(max(0, abs(icon_x) - star_half),
+                                 max(0, abs(icon_y) - star_half))
+                icon_half = 5.0        # значок диаметром 10 px
+                self.assertGreater(gap, icon_half,
+                                   'значок %dx%d задевает звезду: зазор %.1f'
+                                   % (step_x, step_y, gap))
 
 
 if __name__ == '__main__':

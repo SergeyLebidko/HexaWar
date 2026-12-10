@@ -24,7 +24,7 @@ from hexawar.view.camera import Camera  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
 from hexawar.view.mapview import MapView  # noqa: E402
 from hexawar.view.palette import (Palette, PaletteToggle,  # noqa: E402
-                                  ResetViewButton)
+                                  ResetViewButton, palette_figures)
 from hexawar.view.start_screen import StartScreen  # noqa: E402
 from hexawar.view.renderer import Renderer  # noqa: E402
 from hexawar.view.sprites import cache  # noqa: E402
@@ -39,6 +39,14 @@ def build(size='M'):
     sc = pg.display.set_mode((W, H))
     tilemap = TileMap()
     tilemap.demo_split()
+    # На превью показываем сильные фигуры: иначе не видно ни значков на
+    # поле, ни того, что палитра ими пользуется.
+    from hexawar.core.figures import load_all
+    if 'officer' in load_all():
+        for cell, figure_id in (((6, 4), 'officer'),
+                                ((8, 6), 'dugou'),
+                                ((7, 8), 'machine_gun')):
+            tilemap.set_owner(cell[0], cell[1], 2, figure_id)
 
     # Камера всегда вписывает карту — так же, как это делает игра при
     # переключении размера. Превью должны совпадать с тем, что видит игрок.
@@ -53,7 +61,12 @@ def build(size='M'):
     hud.set_session(2, {1: Score(6, 3), 2: Score(4, 1)}, 1, 40, False)
     # Палитра и кнопки вида: игрок видит их на любом кадре, значит превью
     # без них показывало бы не то, что есть в игре.
-    palette = Palette(sc)
+    palette = Palette(sc, palette_figures())
+    # Показываем остатки, как в партии: иначе превью выглядело бы иначе.
+    from hexawar.core.session import default_figure_limits
+    limits = default_figure_limits(map_config.size)
+    palette.set_left({fid: (None if fid == 'warrior' else limits[fid])
+                      for fid in limits})
     palette.open()
     renderer = Renderer(sc, Background(sc),
                         [view, hud, palette, PaletteToggle(sc),

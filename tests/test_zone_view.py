@@ -128,13 +128,26 @@ class MarkerSpriteTest(unittest.TestCase):
 
     def test_controlled_tile_has_star(self):
         """Под контролем рисуется звезда, а не точки."""
-        sprite = cache.zone_sprite(5, 0)
-        dots = opaque_pixels(sprite, theme['ink'])
-        self.assertGreater(dots, 100,
-                           'под контролем нет звезды')
+        # Размер спрайта зависит от карты: звезда на большой карте меньше,
+        # и абсолютный порог по пикселям ломался бы при смене размера в
+        # соседних тестах. Сравниваем со спрайтом из двух точек.
+        controlled = cache.zone_sprite(5, 0)
+        pair = cache.zone_sprite(2, 0)
+        star_pixels = opaque_pixels(controlled, theme['ink'])
+        pair_pixels = opaque_pixels(pair, theme['ink'])
+        self.assertGreater(star_pixels, pair_pixels,
+                           'звезда не крупнее пары точек (%d против %d)'
+                           % (star_pixels, pair_pixels))
+
         # У звезды есть внутренняя пустота: контур, а не залитый силуэт.
-        width, height = sprite.get_size()
-        centre = sprite.get_at((width // 2, height // 2))
+        # Центр звезды смещён вверх вместе с маркерами, поэтому берём центр
+        # по непрозрачным пикселям, а не геометрический центр спрайта.
+        width, height = controlled.get_size()
+        points = [(x, y) for y in range(height) for x in range(width)
+                  if controlled.get_at((x, y))[3] > 80]
+        cx = (min(x for x, _ in points) + max(x for x, _ in points)) // 2
+        cy = (min(y for _, y in points) + max(y for _, y in points)) // 2
+        centre = controlled.get_at((cx, cy))
         self.assertLess(centre[3], 128, 'звезда залита целиком')
 
     def test_star_is_contour(self):

@@ -170,5 +170,42 @@ def load_all(directory=None):
     return result
 
 
+def warrior_power():
+    """Зона обычного воина: сила 1 на шесть соседей.
+
+    Нужна как значение по умолчанию: клетка без типа — это воин. Держим
+    зону в коде, а не читаем из файла на каждый вызов: она нужна в самых
+    горячих местах (пересчёт влияния при переборе ходов у ИИ).
+    """
+    return _WARRIOR_POWER
+
+
+_WARRIOR_POWER = {(dq, dr): 1 for dq, dr in hexgrid.DIRECTIONS}
+
+# Кэш загруженных фигур по идентификатору. Заполняется при первом обращении
+# и сбрасывается, если набор перечитали: ходы ИИ пересчитывают влияние
+# десятки раз, и читать JSON каждый раз было бы недопустимо.
+_POWER_CACHE = {}
+_CACHE_LOADED = False
+
+
+def figure_power(figure_id):
+    """Зона фигуры по её идентификатору; для неизвестной — зона воина."""
+    global _CACHE_LOADED
+    if not _CACHE_LOADED:
+        for fid, figure in load_all().items():
+            _POWER_CACHE[fid] = figure.power
+        _CACHE_LOADED = True
+    return _POWER_CACHE.get(figure_id, _WARRIOR_POWER)
+
+
+def clear_cache():
+    """Сбрасывает кэш зон: нужен тестам и смене набора фигур."""
+    global _CACHE_LOADED
+    _POWER_CACHE.clear()
+    _CACHE_LOADED = False
+
+
 __all__ = ['Figure', 'FigureError', 'FIGURE_DIR', 'BOARD_RADIUS',
-           'MIN_POWER', 'MAX_POWER', 'load', 'load_all', 'validate']
+           'MIN_POWER', 'MAX_POWER', 'load', 'load_all', 'validate',
+           'warrior_power', 'figure_power', 'clear_cache']

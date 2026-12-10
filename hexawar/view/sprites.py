@@ -38,6 +38,7 @@ from hexawar.core.hexshape import hexagon_from_steps
 from hexawar.core.influence import CONTROL_THRESHOLD
 from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
+from hexawar.view.widgets import icon_image
 
 # Направление на источник света для фаски. Свет падает сверху-слева.
 LIGHT_X, LIGHT_Y = -0.42, -0.91
@@ -340,6 +341,35 @@ DOT_RADIUS = 3.4
 # Разнос пары точек: смещение каждой от центра в диаметрах точки.
 DOT_PAIR_SPREAD = 1.25
 
+# Насколько маркеры влияния подняты над центром клетки, в пикселях при
+# масштабе 1.0. Сдвиг освобождает низ гекса под значок фигуры: звезда и
+# точки уходят вверх, значок встаёт под ними.
+#
+# 16 px — это 24% высоты гекса на большой карте. Больше поднимать нельзя:
+# круг из шести точек подойдёт к сужению у верхней вершины и выйдет за грань.
+MARKER_LIFT = 16
+
+# Поправка размера значка на смещение маркеров: значок стоит на
+# фиксированной высоте от низа гекса, а не от маркеров. Иначе при смене
+# «звезда ↔ точки» он прыгал бы вверх-вниз.
+FIGURE_ICON_GAP = 3
+
+# Оформление кружка со значком фигуры.
+#
+# Кружок обязан читаться на любой клетке: на светлой и на тёмной. Один
+# постоянный цвет тут не работает — тёмный кружок сливается с чёрным гексом.
+# Поэтому цвета две пары, и выбор идёт по яркости клетки под значком: на
+# тёмной клетке кружок светлый с тёмным силуэтом, на светлой — наоборот.
+# Это то же правило, что у маркеров влияния: они тоже подбирают цвет под
+# заливку клетки.
+FIGURE_BADGE_DARK_FILL = (26, 34, 44)
+FIGURE_BADGE_DARK_EDGE = (150, 166, 182)
+FIGURE_BADGE_DARK_ICON = (226, 240, 246)
+
+FIGURE_BADGE_LIGHT_FILL = (232, 240, 248)
+FIGURE_BADGE_LIGHT_EDGE = (96, 112, 132)
+FIGURE_BADGE_LIGHT_ICON = (26, 34, 44)
+
 
 def _star_size(radius):
     """Диаметр звезды контроля для гекса заданного радиуса."""
@@ -358,14 +388,20 @@ def _draw_star(layer, cx, cy, radius, color, scale):
     layer.blit(icon, (int(cx - size / 2), int(cy - size / 2)))
 
 
-def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0):
-    """Рисует маркеры влияния в центре клетки.
+def draw_markers(layer, cx, cy, radius, net, tile_fill, scale=1.0, lift=0):
+    """Рисует маркеры влияния чуть выше центра клетки.
 
     net — перевес (положительный у чёрных), tile_fill — заливка клетки под
     маркером: по ней решается, нужна ли контрастная обводка.
+
+    Подъём маркеров нужен только когда под ними стоит значок фигуры:
+    освобождает низ клетки. На клетке без значка маркеры остаются по центру,
+    как и раньше — иначе поле выглядело бы съехавшим вверх.
     """
     if not net:
         return
+    if lift:
+        cy = cy - lift * scale
 
     color = marker_color(net)
     edge = None
@@ -404,7 +440,7 @@ def _marker_style(net, tile_fill):
 
 
 def draw_marker_transition(layer, cx, cy, radius, before, after, t,
-                           tile_fill, scale=1.0):
+                           tile_fill, scale=1.0, lift=0):
     """Переход маркеров между двумя состояниями влияния.
 
     t — доля перехода от 0 до 1. Точки сопоставляются по позициям: каждая
@@ -414,6 +450,10 @@ def draw_marker_transition(layer, cx, cy, radius, before, after, t,
 
     Переход «точки → звезда» и обратно не смешивают формы: сначала прежнее
     гаснет и проступает новое. Промежуточных состояний у звезды нет.
+
+    Сдвиг вверх выполняется внутри draw_markers, поэтому здесь его нет:
+    двойной сдвиг поднимал маркеры на время анимации, а в конце картинка
+    прыгала вниз — это читалось как падение звезды.
     """
     before_star = abs(before) >= CONTROL_AT if before else False
     after_star = abs(after) >= CONTROL_AT if after else False
@@ -423,23 +463,23 @@ def draw_marker_transition(layer, cx, cy, radius, before, after, t,
         if t < 0.5:
             alpha = int(255 * (1 - t * 2))
             _draw_state(layer, cx, cy, radius, before, tile_fill, scale, alpha,
-                        star_scale=1.0)
+                        star_scale=1.0, lift=lift)
         else:
             alpha = int(255 * ((t - 0.5) * 2))
             # Новая звезда появляется чуть подросшей, точки — на месте.
             grow = 0.7 + 0.3 * ((t - 0.5) * 2) if after_star else 1.0
             _draw_state(layer, cx, cy, radius, after, tile_fill, scale, alpha,
-                        star_scale=grow)
+                        star_scale=grow, lift=lift)
         return
 
     # Обе стороны — звёзды: просто смена цвета, гаснет и проступает.
     if before_star and after_star:
         if t < 0.5:
             _draw_state(layer, cx, cy, radius, before, tile_fill, scale,
-                        int(255 * (1 - t * 2)))
+                        int(255 * (1 - t * 2)), lift=lift)
         else:
             _draw_state(layer, cx, cy, radius, after, tile_fill, scale,
-                        int(255 * ((t - 0.5) * 2)))
+                        int(255 * ((t - 0.5) * 2)), lift=lift)
         return
 
     # Обе стороны — точки: переезд с раздваиванием.
@@ -449,6 +489,11 @@ def draw_marker_transition(layer, cx, cy, radius, before, after, t,
     end_count = min(6, abs(after)) if after else 0
     start_points = _dot_positions(start_count, marker_radius, dot)
     end_points = _dot_positions(end_count, marker_radius, dot)
+
+    # Точки поднимаются вместе со звездой, иначе они рисовались бы в центре
+    # клетки, а в конце анимации прыгали вверх к маркерам. Сдвиг тот же, что
+    # в обычной отрисовке маркеров.
+    dot_cy = cy - lift * scale
 
     # Цвет берётся у той стороны, чьих точек больше: при росте это новая
     # сторона, при убывании — прежняя.
@@ -460,17 +505,17 @@ def draw_marker_transition(layer, cx, cy, radius, before, after, t,
         if start is not None and finish is not None:
             x = start[0] + (finish[0] - start[0]) * t
             y = start[1] + (finish[1] - start[1]) * t
-            _blit_dot(layer, cx + x, cy + y, dot, color, edge, 255, scale)
+            _blit_dot(layer, cx + x, dot_cy + y, dot, color, edge, 255, scale)
         elif start is not None:
             # Точка гаснет.
             alpha = int(255 * (1 - t))
-            _blit_dot(layer, cx + start[0], cy + start[1], dot, color, edge,
-                      alpha, scale)
+            _blit_dot(layer, cx + start[0], dot_cy + start[1], dot, color,
+                      edge, alpha, scale)
         elif finish is not None:
             # Точка проявляется.
             alpha = int(255 * t)
-            _blit_dot(layer, cx + finish[0], cy + finish[1], dot, color, edge,
-                      alpha, scale)
+            _blit_dot(layer, cx + finish[0], dot_cy + finish[1], dot, color,
+                      edge, alpha, scale)
 
 
 def _blit_dot(layer, x, y, dot, color, edge, alpha, scale):
@@ -488,18 +533,128 @@ def _blit_dot(layer, x, y, dot, color, edge, alpha, scale):
 
 
 def _draw_state(layer, cx, cy, radius, net, tile_fill, scale, alpha,
-                star_scale=1.0):
+                star_scale=1.0, lift=0):
     """Рисует маркеры одного состояния с заданной прозрачностью."""
     if not net or alpha <= 0:
         return
     sprite = make_marker_sprite(radius / max(scale, 1e-6), net, tile_fill,
-                                scale=scale * star_scale)
+                                scale=scale * star_scale, lift=lift)
     sprite = sprite.copy()
     sprite.set_alpha(alpha)
     layer.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
 
 
-def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD):
+# Размеры кружка значка по размеру карты. Кружок должен целиком лежать во
+# внутренней области гекса — внутри фаски, которая занимает BEVEL_WIDTH от
+# каждого ребра. Наружу он не выходит: гекс к нижней вершине сужается, и
+# круг, подобранный только по высоте, срезал бы грани.
+FIGURE_ICON_SIZES = {'S': 40, 'M': 28, 'L': 23}
+
+# Размер самого силуэта внутри кружка, в долях диаметра кружка.
+#
+# Значение больше 0.8 намеренно: SVG-иконка занимает не весь свой квадрат —
+# по краям есть поля, и видимый контур выходит примерно 78% от запрошенного
+# размера. Если заказать ровно «кружок минус два кольца», видимый силуэт
+# окажется меньше и кольцо выйдет вдвое толще. Здесь подобран размер так,
+# чтобы между силуэтом и ободком оставалось около трёх пикселей — зазор,
+# отделяющий фигурку от края.
+FIGURE_SILHOUETTE_RATIO = 0.90
+
+
+def figure_icon_size(scale=1.0):
+    """Диаметр кружка значка фигуры для текущей карты и масштаба."""
+    size = FIGURE_ICON_SIZES.get(map_config.size, FIGURE_ICON_SIZES['M'])
+    return max(10, int(round(size * scale)))
+
+
+def figure_silhouette_size(scale=1.0):
+    """Размер иконки внутри кружка.
+
+    Считается от кружка, а не от карты: пропорция «силуэт к кольцу» должна
+    быть одинаковой на всех размерах. Множитель больше единицы, потому что
+    у SVG есть внутренние поля (см. FIGURE_SILHOUETTE_RATIO).
+    """
+    return max(8, int(round(figure_icon_size(scale)
+                            * FIGURE_SILHOUETTE_RATIO)))
+
+
+def figure_icon_center(cx, cy, radius, scale=1.0):
+    """Центр значка фигуры на экране.
+
+    Единственное место, где считается положение значка: отрисовка и
+    проверка отсечения берут его отсюда. Когда формула была записана дважды,
+    они разошлись — значок рисовался в одном месте, а отсекался по другому,
+    и появлялся только при перерисовке клетки (при наведении на кнопки).
+
+    Значок стоит между маркерами (они подняты на MARKER_LIFT) и нижней
+    гранью гекса, вплотную под маркерами. Выше нельзя: круг наедет на точки
+    силы. Отсчёт идёт от низа маркеров, а не от низа гекса — так значок
+    занимает свободную полосу целиком.
+
+    По вертикали кружок ограничен ещё и внутренней областью: он не должен
+    перекрывать фаску, которая идёт вдоль всех рёбер. Поэтому центр
+    поднимается от нижней грани на ширину фаски.
+    """
+    size = figure_icon_size(scale)
+    half = size / 2
+    # Низ маркеров: сдвиг вверх плюс вынос точек вниз. Худший случай —
+    # шесть точек, они выходят ниже звезды. Отсчёт от переданного cy: функция
+    # возвращает координату слоя, а не смещение от центра клетки.
+    markers_bottom = (cy - MARKER_LIFT * scale + radius * 0.30
+                      + _dot_radius(scale) + 2)
+    icon_cy = markers_bottom + FIGURE_ICON_GAP * scale + half
+    # Не заходим на фаску снизу: её ширина отнимается от нижней грани.
+    limit = cy + radius - BEVEL_WIDTH * scale - half - 1
+    return int(cx), int(min(icon_cy, limit))
+
+
+def badge_colors(tile_fill):
+    """Цвета кружка и силуэта для клетки с заданной заливкой.
+
+    На тёмной клетке кружок светлый, на светлой — тёмный. Иначе значок
+    сливается с полем: тёмный кружок на чёрном гексе читается как пятно без
+    границы.
+    """
+    if _luminance(tile_fill) < 128:
+        return (FIGURE_BADGE_LIGHT_FILL, FIGURE_BADGE_LIGHT_EDGE,
+                FIGURE_BADGE_LIGHT_ICON)
+    return (FIGURE_BADGE_DARK_FILL, FIGURE_BADGE_DARK_EDGE,
+            FIGURE_BADGE_DARK_ICON)
+
+
+def draw_figure_icon(layer, cx, cy, radius, figure_id, scale=1.0,
+                     tile_fill=None):
+    """Значок фигуры в нижней части клетки, под маркерами влияния.
+
+    Стоит на фиксированной высоте от низа гекса: маркеры подняты вверх, и
+    место под ними свободно. Привязка к низу, а не к маркерам, нужна, чтобы
+    значок не прыгал при смене «звезда ↔ точки».
+
+    tile_fill — заливка клетки под значком. По её яркости выбирается пара
+    цветов: на тёмной клетке кружок светлый, на светлой тёмный. Без заливки
+    берётся тёмный вариант — он годится для пустой клетки.
+    """
+    if not figure_id:
+        return
+    size = figure_icon_size(scale)
+    half = size / 2
+    if tile_fill is None:
+        fill, edge, icon_color = (FIGURE_BADGE_DARK_FILL,
+                                  FIGURE_BADGE_DARK_EDGE,
+                                  FIGURE_BADGE_DARK_ICON)
+    else:
+        fill, edge, icon_color = badge_colors(tile_fill)
+
+    center = figure_icon_center(cx, cy, radius, scale)
+    pg.draw.circle(layer, fill, center, int(half))
+    pg.draw.circle(layer, edge, center, int(half), 1)
+
+    icon = icon_image(figure_id, figure_silhouette_size(scale), icon_color)
+    layer.blit(icon, icon.get_rect(center=center))
+
+
+def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD,
+                       lift=0):
     """Только маркеры влияния, без заливки и границы.
 
     Спрайт ложится поверх клетки, поэтому в нём прозрачно всё, кроме самих
@@ -508,7 +663,8 @@ def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD):
     size = int(2 * (radius * scale + pad)) + 2
     cx = cy = size / 2
     layer = pg.Surface((size, size), pg.SRCALPHA)
-    draw_markers(layer, cx, cy, radius * scale, net, tile_fill, scale)
+    draw_markers(layer, cx, cy, radius * scale, net, tile_fill, scale,
+                 lift=lift)
     return layer.convert_alpha()
 
 
@@ -537,22 +693,26 @@ class SpriteCache:
         self._cache = {}
         self._zone_cache = {}
 
-    def zone_sprite(self, net, owner=0, scale=1.0):
+    def zone_sprite(self, net, owner=0, scale=1.0, lift=0):
         """Маркеры влияния для клетки с владельцем owner.
 
         owner нужен, чтобы подобрать обводку под заливку клетки: на чёрном
         гексе тёмный маркер требует светлого контура. Заливки у спрайта нет —
         клетка под ним остаётся собой.
+
+        lift — подъём маркеров вверх. Передаётся, когда под ними стоит значок
+        фигуры; без значка маркеры остаются в центре клетки.
         """
         if not net:
             return None
         quantized = self.quantize(scale)
-        key = (net, owner, quantized)
+        key = (net, owner, quantized, lift)
         cached = self._zone_cache.get(key)
         if cached is not None:
             return cached
         sprite = make_marker_sprite(map_config.radius, net,
-                                    theme.tile_fill(owner), scale=quantized)
+                                    theme.tile_fill(owner), scale=quantized,
+                                    lift=lift)
         self._zone_cache[key] = sprite
         return sprite
 

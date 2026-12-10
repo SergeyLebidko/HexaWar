@@ -15,15 +15,16 @@ from hexawar.core import influence as influence_core
 from hexawar.core import rules
 from hexawar.core import scoring
 from hexawar.core.influence import BLACK, WHITE
-from hexawar.core.session import MOVE_LIMITS, Session
+from hexawar.core.session import (MOVE_LIMITS, Session,
+                                  default_figure_limits)
 from hexawar.core.tilemap import TileMap
 from hexawar.view.animations import Animator
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
 from hexawar.view.hud import HUD_HEIGHT, Hud
 from hexawar.view.mapview import MapView
-from hexawar.view.palette import (Palette, PaletteToggle,
-                                  ResetViewButton)
+from hexawar.view.palette import (Palette, PaletteToggle, ResetViewButton,
+                                  palette_figures)
 from hexawar.view.renderer import Renderer
 from hexawar.view.result_screen import ResultScreen
 from hexawar.view.start_screen import StartScreen
@@ -81,7 +82,7 @@ class Game:
         self.result_screen = ResultScreen(sc)
         # Палитра фигур и её кнопки плавают над полем. Порядок слоёв важен:
         # панель должна быть выше карты, иначе её закроют гексы.
-        self.palette = Palette(sc)
+        self.palette = Palette(sc, palette_figures())
         self.palette_toggle = PaletteToggle(sc)
         self.reset_view_button = ResetViewButton(sc)
         self.background = Background(sc)
@@ -121,7 +122,8 @@ class Game:
         cache.clear()
         self.reset_map()
         limit = MOVE_LIMITS.get(size, MOVE_LIMITS['M']) if limit_moves else None
-        self.session = Session(self.tilemap, limit=limit)
+        self.session = Session(self.tilemap, limit=limit,
+                               figure_limits=default_figure_limits(size))
         self.start_screen.close()
         self.result_screen.visible = False
         self._ai_delay = 0
@@ -161,6 +163,25 @@ class Game:
                              move_number, session.limit, session.over)
         self.hud.set_stats(self.tilemap.counts())
         self.hud.refresh()
+        self._sync_palette()
+
+    def _sync_palette(self):
+        """Передаёт в палитру остатки фигур того, чей сейчас ход.
+
+        Игроку показываются его собственные остатки: чужие он не тратит.
+        Воин не ограничен, поэтому его остаток — None.
+        """
+        session = self.session
+        if session is None:
+            return
+        side = self.human_side
+        left = {}
+        for figure_id, _, _, _ in self.palette.figures:
+            if figure_id == 'warrior':
+                left[figure_id] = None
+            else:
+                left[figure_id] = session.figure_left_for(side, figure_id)
+        self.palette.set_left(left)
 
     def _finish(self):
         """Показывает итоги оконченной партии."""
@@ -193,16 +214,41 @@ class Game:
 
     def _computer_move(self):
         session = self.session
-        move = ai.choose_move(self.tilemap, self.computer_side)
+        side = self.computer_side
+        # Перебираем не только клетки, но и типы фигур: у них разные зоны,
+        # поэтому лучшая клетка для воина не обязательно лучшая для пушки.
+        # Остатки передаются, чтобы ИИ берёг редкие фигуры.
+        # 'warrior' в палитре — это обычный воин, а в движке он записан как
+        # None. Приводим к одному виду, иначе воин считался бы ограниченной
+        # фигурой и получал цену.
+        figures = [fid for fid in self.palette_types()
+                   if fid != 'warrior'
+                   and session.figure_available(side, fid)]
+        left = {None: None}
+        for fid in figures:
+            left[fid] = session.figure_left_for(side, fid)
+
+        choice = ai.choose_turn(self.tilemap, side, figures=figures,
+                                left=left,
+                                moves_left=session.limit_for(side))
         before = dict(self.mapview.zones)
-        if move is None:
+        if choice is None:
             # Ходить некуда — пропускаем ход. Партия закончится сама,
             # если пропуск случится и у игрока.
             session.pass_turn()
             self._after_turn(None, before)
         else:
-            report = session.play(*move)
+            (col, row), figure = choice
+            report = session.play(col, row, figure)
             self._after_turn(report, before)
+
+    def palette_types(self):
+        """Идентификаторы всех фигур, которые умеет ставить игра.
+
+        Берутся из палитры: там уже собраны фигуры из каталога figures с
+        их подписями, и другого списка типов в игре нет.
+        """
+        return [entry[0] for entry in self.palette.figures]
 
     def _after_turn(self, report=None, before_zones=None):
         """Общие действия после любого хода: анимации, обновление, конец."""
@@ -222,13 +268,21 @@ class Game:
         if session.current != self.human_side:
             self.hud.set_hint('сейчас ход компьютера')
             return
+        figure = self._selected_figure()
         before = dict(self.mapview.zones)
-        report = session.play(col, row)
+        report = session.play(col, row, figure)
         if not report.ok:
             self.hud.set_hint(report.reason)
             return
         self.hud.set_hint('')
         self._after_turn(report, before)
+
+    def _selected_figure(self):
+        """Тип фигуры, выбранный в палитре; None — обычный воин."""
+        figure_id = self.palette.selected
+        if figure_id == 'warrior':
+            return None
+        return figure_id
 
     def _start_animations(self, report, before_zones):
         """Сообщает аниматору, что изменилось после хода.
@@ -448,10 +502,13 @@ class Game:
         return self.mapview.tile_at_screen(pos)
 
     def refresh_influence(self):
-        """Пересчитывает влияние и передаёт его отрисовке."""
-        self.mapview.set_zones(
-            influence_core.influence_map(rules.tiles_of(self.tilemap),
-                                         self.tilemap.cols, self.tilemap.rows))
+        """Пересчитывает влияние и передаёт его отрисовке.
+
+        Считает через rules.influence_of: там же учитываются зоны фигур.
+        Отдельный расчёт по владельцам показывал бы у офицера силу 1 вместо
+        2, и картинка расходилась бы с правилами.
+        """
+        self.mapview.set_zones(rules.influence_of(self.tilemap))
 
     def _sync_stats(self):
         self.hud.set_stats(self.tilemap.counts())

@@ -244,7 +244,12 @@ class MapView(Layer):
         self.surface.blit(sprite, (left, top))
 
     def _draw_markers(self, tile, rect):
-        """Маркеры влияния: точки силы или звезда контроля."""
+        """Маркеры влияния и значок фигуры.
+
+        Маркеры рисуются выше центра, значок — под ними, у нижней грани.
+        Порядок важен: значок не должен наезжать на маркеры, и наоборот —
+        поэтому оба рисуются в одном проходе, а не в разных слоях.
+        """
         cell = (tile.col, tile.row)
         net = influence_view.net_at(self.zones, *cell)
         x, y = self.screen_center(tile.col, tile.row)
@@ -254,13 +259,17 @@ class MapView(Layer):
         if self.animator is not None:
             state = self.animator.marker_state(cell)
 
+        # Подъём нужен только когда под маркерами стоит значок: без него
+        # маркеры остаются в центре клетки, как раньше.
+        lift = sprites.MARKER_LIFT if tile.figure else 0
+
         if state is None:
-            if not net:
-                return
-            sprite = cache.zone_sprite(net, tile.owner, scale=scale)
-            if sprite is None:
-                return
-            self._blit(sprite, x, y, rect)
+            if net:
+                sprite = cache.zone_sprite(net, tile.owner, scale=scale,
+                                           lift=lift)
+                if sprite is not None:
+                    self._blit(sprite, x, y, rect)
+            self._draw_figure_badge(tile, x, y, rect, scale)
             return
 
         before, after, t = state
@@ -271,9 +280,33 @@ class MapView(Layer):
         try:
             sprites.draw_marker_transition(
                 self.surface, x, y, map_config.radius * scale,
-                before, after, t, theme.tile_fill(tile.owner), scale=scale)
+                before, after, t, theme.tile_fill(tile.owner), scale=scale,
+                lift=lift)
+            self._draw_figure_badge(tile, x, y, rect, scale)
         finally:
             self.surface.set_clip(None)
+
+    def _draw_figure_badge(self, tile, x, y, rect, scale):
+        """Значок типа фигуры у нижней грани гекса.
+
+        У воина значка нет: это базовая фигура, и значок на каждом гексе
+        превратился бы в шум. Отсутствие значка и означает «обычный гекс».
+        """
+        if not tile.figure:
+            return
+        radius = map_config.radius * scale
+        size = sprites.figure_icon_size(scale)
+        # Положение берётся из той же функции, что и при рисовании: иначе
+        # проверка отсечения считает по одной формуле, а рисуется по другой.
+        cx, cy = sprites.figure_icon_center(x, y, radius, scale)
+        half = size / 2
+        area = pg.Rect(cx - int(half) - 1, cy - int(half) - 1,
+                       size + 2, size + 2)
+        if not rect.colliderect(area):
+            return
+        sprites.draw_figure_icon(self.surface, x, y, radius, tile.figure,
+                                 scale=scale,
+                                 tile_fill=theme.tile_fill(tile.owner))
 
     def center_world(self, col, row):
         """Центр клетки в координатах карты — нужен отрисовке границы."""

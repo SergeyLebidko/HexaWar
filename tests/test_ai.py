@@ -135,5 +135,104 @@ class EvaluateMoveTest(unittest.TestCase):
         self.assertEqual(snapshot(tilemap), before)
 
 
+class FigureChoiceTest(unittest.TestCase):
+    """Выбор фигуры: ИИ ставит сильные фигуры осмысленно.
+
+    Главная опасность — слить запас в первые ходы: офицер даёт почти вдвое
+    больше оценки, чем воин, и жадный выбор всегда предпочтёт его. Поэтому
+    у фигуры есть цена, которая растёт при малом остатке и большой дистанции
+    до конца партии.
+    """
+
+    def test_first_move_is_fast(self):
+        """Первый ход считается быстро: перебор типов в дебюте не нужен.
+
+        На почти пустом поле все места равны, и полный перебор «фигура ×
+        клетка» лишь тормозит. Требование к игре: первый ход ИИ не должен
+        заставлять ждать.
+
+        Проверяется время, а не выбор: цена фигуры и так не даёт потратить
+        её в дебюте, поэтому единственная польза быстрого пути — скорость.
+        """
+        import time
+
+        tilemap = TileMap(19, 14)
+        tilemap.set_owner(9, 7, BLACK)     # одна фигура: дебют
+        figures = ['officer', 'dugou', 'machine_gun']
+        left = {None: None, 'officer': 6, 'dugou': 6, 'machine_gun': 3}
+
+        started = time.perf_counter()
+        cell, figure = ai.choose_turn(tilemap, WHITE, figures=figures,
+                                      left=left, moves_left=60)
+        elapsed = time.perf_counter() - started
+
+        self.assertIsNotNone(cell)
+        self.assertLess(elapsed, 0.15,
+                        'дебютный ход занял %.0f мс — перебор не отключён'
+                        % (elapsed * 1000))
+
+    def test_strong_figure_used_when_it_pays(self):
+        """Когда зона фигуры даёт много контроля, её ставят и в начале."""
+        tilemap = TileMap(11, 11)
+        # Готовый контроль: три своих гекса рядом, фигура завершает фигуру.
+        for cell in ((4, 4), (5, 4), (6, 4), (4, 5), (7, 5)):
+            tilemap.set_owner(cell[0], cell[1], BLACK)
+        figures = ['officer', 'dugou', 'machine_gun']
+        left = {None: None, 'officer': 4, 'dugou': 4, 'machine_gun': 2}
+        cell, figure = ai.choose_turn(tilemap, BLACK, figures=figures,
+                                      left=left, moves_left=20)
+        self.assertIsNotNone(figure,
+                             'фигура не поставлена там, где она решает')
+
+    def test_exhausted_figure_is_skipped(self):
+        """Фигуру, которой не осталось, ИИ не выбирает."""
+        tilemap = TileMap(11, 11)
+        for cell in ((4, 4), (5, 4), (6, 4), (4, 5)):
+            tilemap.set_owner(cell[0], cell[1], BLACK)
+        left = {None: None, 'officer': 0, 'dugou': 0, 'machine_gun': 0}
+        cell, figure = ai.choose_turn(
+            tilemap, BLACK, figures=['officer', 'dugou', 'machine_gun'],
+            left=left, moves_left=20)
+        self.assertIsNone(figure, 'поставлена фигура, которой нет')
+
+    def test_figure_cost_grows_with_scarcity(self):
+        """Чем меньше остаток, тем дороже фигура."""
+        few = ai.figure_cost('officer', 1, 20)
+        many = ai.figure_cost('officer', 4, 20)
+        self.assertGreater(few, many)
+
+    def test_figure_cost_falls_towards_end(self):
+        """К концу партии фигура дешевле: лежать ей уже незачем."""
+        start = ai.figure_cost('officer', 4, 20)
+        finish = ai.figure_cost('officer', 4, 2)
+        self.assertGreater(start, finish)
+
+    def test_warrior_is_free(self):
+        self.assertEqual(ai.figure_cost(None, None, 20), 0.0)
+
+    def test_reserve_survives_opening(self):
+        """Запас не уходит в первые ходы партии."""
+        tilemap = TileMap(14, 11)
+        figures = ['officer', 'dugou', 'machine_gun']
+        left = {None: None, 'officer': 4, 'dugou': 4, 'machine_gun': 2}
+        rng = random.Random(3)
+        session_left = dict(left)
+        for step in range(8):
+            cell, figure = ai.choose_turn(
+                tilemap, BLACK, figures=[f for f in figures
+                                         if session_left[f] > 0],
+                left=session_left, moves_left=40 - step, rng=rng)
+            if cell is None:
+                break
+            tilemap.set_owner(cell[0], cell[1], BLACK, figure)
+            if figure is not None:
+                session_left[figure] -= 1
+        spent = sum(left[f] - session_left[f] for f in figures)
+        self.assertLessEqual(
+            spent, 3,
+            'за первые ходы потрачено %d фигур из %d'
+            % (spent, sum(left[f] for f in figures)))
+
+
 if __name__ == '__main__':
     unittest.main()

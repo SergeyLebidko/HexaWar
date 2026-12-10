@@ -1,12 +1,13 @@
-"""Правила влияния: где можно ставить гекс и кого снимать.
+"""Правила влияния: где можно ставить фигуру и кого снимать.
 
-Правила вынесены из отрисовки и из TileMap: карта хранит только владельцев,
-а всё, что зависит от влияния, решается здесь. Так логика проверяется
-тестами без окна, а игрок и будущий ИИ ходят одним и тем же кодом.
+Правила вынесены из отрисовки и из TileMap: карта хранит владельцев и типы
+фигур, а всё, что зависит от влияния, решается здесь. Так логика
+проверяется тестами без окна, а игрок и ИИ ходят одним и тем же кодом.
 
 Модель:
 
-* гекс влияет на шесть соседних клеток с силой 1;
+* каждая фигура влияет по своей зоне: у воина это сила 1 на шесть соседей,
+  у офицера — сила 2 на те же шесть клеток, у пулемёта — три луча по пять;
 * перевес стороны — сумма её влияний минус влияния противника;
 * перевес 3 и больше означает контроль;
 * на контролируемую противником клетку ставить нельзя;
@@ -25,6 +26,30 @@ def tiles_of(tilemap):
     return result
 
 
+def figures_of(tilemap):
+    """Отображение (col, row) -> тип фигуры.
+
+    Включены только клетки с необычной фигурой: воин не записывается, потому
+    что None означает именно его. Так карта влияния не пересчитывает лишнее.
+    """
+    result = {}
+    for row, tiles in enumerate(tilemap.tiles):
+        for col, tile in enumerate(tiles):
+            if tile.owner and tile.figure:
+                result[(col, row)] = tile.figure
+    return result
+
+
+def influence_of(tilemap):
+    """Карта влияния для текущего положения на поле.
+
+    Единая точка: и правила, и счёт должны считать влияние одинаково, иначе
+    контроль в подсказке разойдётся с контролем при снятии гексов.
+    """
+    return influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows,
+                         figures_of(tilemap))
+
+
 def can_place(tilemap, col, row, owner, influence=None):
     """Можно ли поставить гекс указанной фракции в клетку.
 
@@ -40,7 +65,7 @@ def can_place(tilemap, col, row, owner, influence=None):
         return False, 'клетка занята противником'
 
     if influence is None:
-        influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+        influence = influence_of(tilemap)
     current = influence.get((col, row))
     if current is not None and current.controlled_by(_enemy(owner)):
         return False, 'клетка под контролем противника'
@@ -58,7 +83,7 @@ def available_moves(tilemap, owner):
     перебирает варианты. Влияние считается один раз на всё поле: при простом
     переборе через can_place оно пересчитывалось бы на каждую клетку.
     """
-    influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    influence = influence_of(tilemap)
     enemy = _enemy(owner)
     moves = []
     for row, tiles in enumerate(tilemap.tiles):
@@ -74,7 +99,7 @@ def available_moves(tilemap, owner):
 
 def has_moves(tilemap, owner):
     """Есть ли у игрока хоть один ход. Дешевле, чем строить весь список."""
-    influence = influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    influence = influence_of(tilemap)
     enemy = _enemy(owner)
     for row, tiles in enumerate(tilemap.tiles):
         for col, tile in enumerate(tiles):
@@ -128,8 +153,12 @@ def _affected(tilemap, cells):
     return result
 
 
-def apply_placement(tilemap, col, row, owner):
-    """Ставит гекс по правилам и возвращает отчёт.
+def apply_placement(tilemap, col, row, owner, figure=None, influence=None):
+    """Ставит фигуру по правилам и возвращает отчёт.
+
+    figure — тип фигуры или None для воина.
+    influence — заранее посчитанная карта влияния. Передаётся, чтобы не
+    пересчитывать её дважды: ИИ оценивает сотни ходов на одном поле.
 
     Если постановка запрещена, карта не меняется и в отчёте лежит причина.
 
@@ -143,20 +172,20 @@ def apply_placement(tilemap, col, row, owner):
     Карта влияния после хода возвращается в отчёте: её всё равно пришлось
     посчитать, а вызывающему коду (ИИ, счёт) она нужна почти всегда.
     """
-    allowed, reason = can_place(tilemap, col, row, owner)
+    allowed, reason = can_place(tilemap, col, row, owner,
+                               influence=influence)
     if not allowed:
         return Report(reason=reason)
 
-    tilemap.set_owner(col, row, owner)
+    tilemap.set_owner(col, row, owner, figure)
     placed = (col, row)
 
     # Снимаем попавших под контроль; после каждого снятия влияние меняется,
-    # поэтому проверка повторяется, пока есть что снимать.
+    # поэтому проверка повторяется, пока есть что снимать. Первый пересчёт
+    # обязателен: переданная карта не знает о только что поставленной фигуре.
     removed = []
-    influence = None
     while True:
-        influence = influence_map(tiles_of(tilemap), tilemap.cols,
-                                  tilemap.rows)
+        influence = influence_of(tilemap)
         round_removed = []
         for (cell_col, cell_row), cell_owner in tiles_of(tilemap).items():
             if cell_owner == owner:

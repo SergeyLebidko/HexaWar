@@ -1,26 +1,38 @@
 """Карта: клетки, владение и обход видимой области.
 
-Карта плоская: рельефа пока нет, у каждой клетки только владелец (0 — ничей,
-1 — чёрные, 2 — белые). Логика не знает про pygame: ни спрайтов, ни цветов,
-только координаты и номера. Это позволит добавить правила и ИИ без правки
-отрисовки.
+Карта плоская: рельефа пока нет, у каждой клетки владелец (0 — ничей,
+1 — чёрные, 2 — белые) и тип фигуры (None — обычный воин). Логика не знает
+про pygame: ни спрайтов, ни цветов, только координаты и номера. Это позволит
+добавить правила и ИИ без правки отрисовки.
 """
 from config import map_config
 
 
 class Tile:
-    __slots__ = ('col', 'row', 'owner')
+    __slots__ = ('col', 'row', 'owner', 'figure')
 
-    def __init__(self, col, row, owner=0):
+    def __init__(self, col, row, owner=0, figure=None):
         self.col = col
         self.row = row
         self.owner = owner
+        # Идентификатор фигуры или None для обычного воина. Воин — базовая
+        # фигура, поэтому её не надо хранить отдельным значением: None
+        # означает ровно «обычный гекс», и старые данные остаются валидными.
+        self.figure = figure
 
     @property
     def coords(self):
         return self.col, self.row
 
+    def clear(self):
+        """Освобождает клетку: снимает и владельца, и фигуру."""
+        self.owner = 0
+        self.figure = None
+
     def __repr__(self):
+        if self.figure:
+            return 'Tile(%d, %d, owner=%d, %s)' % (
+                self.col, self.row, self.owner, self.figure)
         return 'Tile(%d, %d, owner=%d)' % (self.col, self.row, self.owner)
 
 
@@ -43,11 +55,23 @@ class TileMap:
             return self.tiles[row][col]
         return None
 
-    def set_owner(self, col, row, owner):
+    def set_owner(self, col, row, owner, figure=None):
+        """Ставит владельца и тип фигуры.
+
+        Тип сбрасывается, если владелец сменился: чужая фигура не может
+        остаться на клетке после снятия. При снятии (owner=0) клетка
+        освобождается целиком.
+        """
         tile = self.tile(col, row)
-        if tile is None or tile.owner == owner:
+        if tile is None:
             return False
+        if tile.owner == owner and tile.figure == figure:
+            return False
+        if owner == 0:
+            tile.clear()
+            return True
         tile.owner = owner
+        tile.figure = figure
         return True
 
     def paint(self, col, row, owner):
@@ -61,13 +85,17 @@ class TileMap:
             return []
         if tile.owner == owner:
             return []
-        tile.owner = owner
+        if owner == 0:
+            tile.clear()
+        else:
+            tile.owner = owner
+            tile.figure = None
         return [tile]
 
     def clear(self):
         for row in self.tiles:
             for tile in row:
-                tile.owner = 0
+                tile.clear()
 
     def demo_split(self):
         """Делит карту пополам между игроками.

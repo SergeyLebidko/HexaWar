@@ -30,6 +30,32 @@ MOVE_LIMITS = {
 
 DEFAULT_LIMIT = MOVE_LIMITS['M']
 
+# Сколько сильных фигур каждого типа доступно игроку. Считается по размеру
+# карты: на маленькой и поле меньше, и ходов меньше, поэтому фигур тоже.
+# Воин в таблице не указан — его можно ставить без ограничений.
+#
+# Числа подобраны по площади и по числу ходов: сильные фигуры занимают
+# примерно четверть ходов. Офицер сильнее всех (сила 2), поэтому его меньше
+# всего на маленькой карте; пулемёт даёт самую большую зону, поэтому он
+# уникален при любом размере.
+FIGURE_LIMITS = {
+    'S': {'officer': 2, 'dugou': 2, 'machine_gun': 1},
+    'M': {'officer': 4, 'dugou': 4, 'machine_gun': 2},
+    'L': {'officer': 6, 'dugou': 6, 'machine_gun': 3},
+}
+
+# Размер по умолчанию, если карта не указана.
+DEFAULT_FIGURE_LIMITS = FIGURE_LIMITS['M']
+
+
+def default_figure_limits(size=None):
+    """Лимиты сильных фигур для размера карты.
+
+    Возвращает новый словарь: вызывающий код может его менять, не портя
+    общую таблицу.
+    """
+    return dict(FIGURE_LIMITS.get(size, DEFAULT_FIGURE_LIMITS))
+
 # Кто ходит первым. Договорено: белые.
 FIRST = WHITE
 
@@ -41,12 +67,18 @@ def other(owner):
 class Session:
     """Партия на карте: очередь ходов, лимит и итог."""
 
-    def __init__(self, tilemap, limit=DEFAULT_LIMIT, first=FIRST):
+    def __init__(self, tilemap, limit=DEFAULT_LIMIT, first=FIRST,
+                 figure_limits=None):
         self.tilemap = tilemap
         # None означает «без лимита»: партия идёт, пока есть куда ходить.
         self.limit = limit
         self.current = first
         self.moves = {BLACK: 0, WHITE: 0}
+        # Остаток сильных фигур у каждой стороны. Лимит у сторон свой:
+        # один и тот же набор, но каждый тратит только свои.
+        self.figure_limits = dict(figure_limits or {})
+        self.figure_left = {
+            side: dict(self.figure_limits) for side in (BLACK, WHITE)}
         self.over = False
         # 'playing' | 'finished' — отдельный флаг от over нужен интерфейсу,
         # чтобы отличить «ещё играем» от «уже поздно».
@@ -75,15 +107,32 @@ class Session:
         return max(0, self.limit - self.moves.get(owner, 0))
 
     def can_play(self, owner):
-        """Может ли игрок сделать ход: не кончились ходы и есть куда ставить."""
+        """Может ли игрок сделать ход: не кончились ходы и есть куда ставить.
+
+        Воин не ограничен, поэтому право хода определяется им: если поле не
+        принимает даже воина, ходить некуда. Сильные фигуры на это не влияют.
+        """
         if self.over:
             return False
         if self.limit_for(owner) == 0:
             return False
         return has_moves(self.tilemap, owner)
 
-    def play(self, col, row):
+    def figure_left_for(self, owner, figure_id):
+        """Сколько таких фигур ещё можно поставить; None — без ограничений."""
+        if not self.figure_limits:
+            return None
+        return self.figure_left.get(owner, {}).get(figure_id)
+
+    def figure_available(self, owner, figure_id):
+        """Можно ли поставить фигуру: она есть в остатке или не ограничена."""
+        left = self.figure_left_for(owner, figure_id)
+        return left is None or left > 0
+
+    def play(self, col, row, figure=None):
         """Ход текущего игрока. Возвращает отчёт правил.
+
+        figure — тип фигуры или None для воина.
 
         Если ход невозможен, отчёт несёт причину, а состояние не меняется:
         интерфейс показывает её в подсказке.
@@ -92,11 +141,17 @@ class Session:
             return Report(reason='партия окончена')
         if self.limit_for(self.current) == 0:
             return Report(reason='ходы кончились')
+        if not self.figure_available(self.current, figure):
+            return Report(reason='такие фигуры кончились')
 
-        report = apply_placement(self.tilemap, col, row, self.current)
+        report = apply_placement(self.tilemap, col, row, self.current, figure)
         if not report.ok:
             return report
 
+        # Списываем фигуру только после успешного хода: запрещённый ход не
+        # должен тратить запас.
+        if self.figure_limits and figure in self.figure_left[self.current]:
+            self.figure_left[self.current][figure] -= 1
         self.moves[self.current] += 1
         self._advance()
         return report
@@ -157,6 +212,8 @@ class Session:
             'reason': self.finish_reason,
             'moves': dict(self.moves),
             'limit': self.limit,
+            'figures_left': {side: dict(left)
+                             for side, left in self.figure_left.items()},
         }
 
     def __repr__(self):

@@ -1,16 +1,17 @@
 """Палитра фигур: плавающая панель внизу по центру.
 
-Пока новых фигур нет, панель пуста: она показывает только воина, потому что
-играть можно лишь им. Устроена так, чтобы типы добавлялись списком, без
-правки отрисовки.
+Панель показывает фигуры, доступные игроку, и возвращает выбранную. Пока
+ограничений на количество нет: у всех фигур в записи стоит ``None`` — это
+значит «без лимита». Счётчик остатка уже поддержан, он появится, когда
+правила начнут вести учёт.
 
 Панель плавает над полем, а не занимает полосу: поле на больших картах и так
 почти во всё окно, и отнимать у него высоту значило бы уменьшать гексы.
 Если панель закрывает нужные клетки, игрок сдвигает поле — за это отвечает
 камера.
 
-Модуль не знает про правила игры: он рисует то, что ему передали, и
-возвращает действие кликом. Так же устроена верхняя панель.
+Модуль не знает про правила игры: он рисует то, что ему передали. Список
+фигур собирает вызывающий код из ``core/figures.py``.
 """
 import pygame as pg
 
@@ -23,20 +24,18 @@ from hexawar.view.widgets import icon_image
 # Зазоры между панелью и краями окна.
 GAP = 15
 
-# Высота панели. Хватает на иконку 28 px и подпись под ней.
-PALETTE_HEIGHT = 68
+# Высота панели. Хватает на иконку и подпись под ней.
+PALETTE_HEIGHT = 74
 
 # Размеры ячейки фигуры.
-CELL_PAD = 10
-ICON_SIZE = 28
+CELL_PAD = 9
+ICON_SIZE = 26
 NAME_FONT = 12
-COUNT_FONT = 11
 
-# Предельная ширина панели: дальше ячейки начнут сжиматься. Пока фигур
-# немного, ограничение не действует — оно на будущее.
+# Предельная ширина панели: дальше ячейки начнут сжиматься.
 MAX_WIDTH = W - 2 * GAP
 
-# Место кнопки вызова панели: левый нижний угол, под панелью.
+# Место кнопки вызова панели: левый нижний угол.
 TOGGLE_SIZE = 38
 
 
@@ -46,12 +45,14 @@ class Palette(Layer):
     def __init__(self, sc, figures=None):
         Layer.__init__(self, sc)
         self.visible = False
-        # Список фигур: (id, подпись, остаток или None для «без лимита»).
-        # Пока в игре один воин, ограничений нет — отсюда None.
-        self.figures = list(figures) if figures else [('warrior', 'Воин', None)]
+        # Список фигур: (id, подпись, значок, остаток или None).
+        # Пока правила не ведут учёт, остаток у всех None — «без лимита».
+        self.figures = list(figures) if figures else [
+            ('warrior', 'Воин', 'hex', None)]
         self.selected = self.figures[0][0]
         self.hover_action = None
         self._cells = []
+        self._panel = pg.Rect(0, 0, 0, 0)
         self.invalidate(self.bounds)
 
     @property
@@ -72,17 +73,22 @@ class Palette(Layer):
         return self._cells
 
     def _layout(self):
-        """Считает место панели и ячеек по текущему набору фигур."""
+        """Считает место панели и ячеек по текущему набору фигур.
+
+        Все ячейки одинаковой ширины — по самой длинной подписи. Иначе
+        панель выглядит рваной: «Воин» и «Блиндаж» заметно разной ширины,
+        и глаз цепляется за это раньше, чем за значки.
+        """
         font = fonts.medium(NAME_FONT)
-        widths = []
-        for _, name, _ in self.figures:
+        widest = 0
+        for _, name, _, _ in self.figures:
             text = font.render(name, True, (0, 0, 0)).get_width()
-            widths.append(max(ICON_SIZE, text) + CELL_PAD * 2)
+            widest = max(widest, text)
+        cell_width = max(ICON_SIZE, widest) + CELL_PAD * 2
 
         gap = 6
-        total = sum(widths) + gap * (len(widths) - 1) + CELL_PAD * 2
-        # Крестик закрытия справа в заголовке панели не нужен: панель
-        # закрывается той же кнопкой слева внизу. Здесь только ячейки.
+        total = cell_width * len(self.figures) + gap * (len(self.figures) - 1) \
+            + CELL_PAD * 2
 
         width = min(total, MAX_WIDTH)
         left = (W - width) // 2
@@ -90,14 +96,16 @@ class Palette(Layer):
 
         cells = []
         x = left + CELL_PAD
-        pad = (width - CELL_PAD * 2 - sum(widths)) // max(1, len(widths) - 1) \
-            if len(widths) > 1 else 0
-        pad = max(0, min(gap, pad))
-        for index, (figure_id, name, _) in enumerate(self.figures):
-            rect = pg.Rect(x, top + (PALETTE_HEIGHT - 52) // 2,
-                           widths[index], 52)
+        if len(self.figures) > 1:
+            free = width - CELL_PAD * 2 - cell_width * len(self.figures)
+            pad = max(0, min(gap, free // (len(self.figures) - 1)))
+        else:
+            pad = 0
+        for figure_id, _, _, _ in self.figures:
+            rect = pg.Rect(x, top + (PALETTE_HEIGHT - 56) // 2,
+                           cell_width, 56)
             cells.append((rect, ('pick', figure_id)))
-            x += widths[index] + pad
+            x += cell_width + pad
 
         self._panel = pg.Rect(left, top, width, PALETTE_HEIGHT)
         self._cells = cells
@@ -137,11 +145,34 @@ class Palette(Layer):
         return False
 
     def select(self, figure_id):
-        if any(f[0] == figure_id for f in self.figures):
+        """Выбирает фигуру. Исчерпанную выбрать нельзя."""
+        for entry in self.figures:
+            if entry[0] != figure_id:
+                continue
+            if entry[3] == 0:
+                return False
             self.selected = figure_id
             self.invalidate(self.bounds)
             return True
         return False
+
+    def set_left(self, left_by_id):
+        """Обновляет остатки фигур: ``{figure_id: остаток или None}``."""
+        updated = []
+        for figure_id, name, icon, left in self.figures:
+            new_left = left_by_id.get(figure_id, left)
+            updated.append((figure_id, name, icon, new_left))
+        if updated == self.figures:
+            return False
+        self.figures = updated
+        # Если выбранная фигура кончилась, выбор переходит на воина: иначе
+        # следующий клик по полю молча не сработал бы.
+        current = next((f for f in self.figures if f[0] == self.selected),
+                       None)
+        if current is None or current[3] == 0:
+            self.selected = self.figures[0][0]
+        self.invalidate(self.bounds)
+        return True
 
     def open(self):
         self.visible = True
@@ -175,42 +206,76 @@ class Palette(Layer):
                      border_radius=12)
 
         name_font = fonts.medium(NAME_FONT)
-        count_font = fonts.medium(COUNT_FONT)
+        by_id = {f[0]: f for f in self.figures}
 
-        for rect, action in self._cells:
+        for cell_rect, action in self._cells:
             figure_id = action[1]
+            entry = by_id.get(figure_id)
+            icon_name = entry[2] if entry else 'hex'
+            label = entry[1] if entry else ''
+            limit = entry[3] if entry else None
+
             selected = figure_id == self.selected
             hovered = action == self.hover_action
+            spent = limit == 0
 
-            if selected:
+            if spent:
+                # Исчерпанная фигура гаснет и не реагирует на курсор: так
+                # видно, что её больше не поставить, не пытаясь кликнуть.
+                fill = theme['panel_fill']
+                text_color = theme['text_secondary']
+            elif selected:
                 fill = theme['button_primary']
+                text_color = theme['button_primary_text']
             elif hovered:
                 fill = theme['button_secondary_hover']
+                text_color = theme['button_secondary_text']
             else:
                 fill = theme['button_secondary']
-            pg.draw.rect(self.surface, fill, rect, border_radius=8)
+                text_color = theme['button_secondary_text']
+            pg.draw.rect(self.surface, fill, cell_rect, border_radius=8)
             if not selected:
-                pg.draw.rect(self.surface, theme['button_border'], rect,
+                pg.draw.rect(self.surface, theme['button_border'], cell_rect,
                              width=1, border_radius=8)
-
-            text_color = (theme['button_primary_text'] if selected
-                          else theme['button_secondary_text'])
-            icon = icon_image('hex', ICON_SIZE, text_color)
+            icon = icon_image(icon_name, ICON_SIZE, text_color)
             self.surface.blit(icon, icon.get_rect(
-                center=(rect.centerx, rect.y + 17)))
-
-            entry = next((f for f in self.figures if f[0] == figure_id), None)
-            label = entry[1] if entry else ''
-            limit = entry[2] if entry else None
+                center=(cell_rect.centerx, cell_rect.y + 19)))
 
             text = name_font.render(label, True, text_color)
             self.surface.blit(text, text.get_rect(
-                center=(rect.centerx, rect.y + 36)))
+                center=(cell_rect.centerx, cell_rect.y + 42)))
 
             if limit is not None:
-                badge = count_font.render(str(limit), True, text_color)
+                badge = name_font.render(str(limit), True, text_color)
                 self.surface.blit(badge, badge.get_rect(
-                    topright=(rect.right - 5, rect.y + 3)))
+                    topright=(cell_rect.right - 4, cell_rect.y + 2)))
+
+
+def palette_figures(directory=None):
+    """Собирает список фигур для панели из каталога ``figures``.
+
+    Значок фигуры совпадает с её идентификатором: так имя файла JSON и файл
+    иконки не расходятся. Если иконки нет, будет нарисован hex — панель не
+    сломается.
+    """
+    from hexawar.core import figures as figures_module
+
+    # Порядок показа и значки задаются здесь: идентификатор фигуры — имя
+    # файла JSON, и иконка ищется по нему же.
+    order = ['warrior', 'officer', 'dugou', 'machine_gun']
+    loaded = figures_module.load_all(directory)
+
+    result = []
+    for figure_id in order:
+        figure = loaded.get(figure_id)
+        if figure is not None:
+            result.append((figure_id, figure.name, figure_id, None))
+    # Фигуры вне известного порядка тоже показываем: набор растёт, и
+    # забытая строка не должна прятать фигуру из панели.
+    for figure_id, figure in loaded.items():
+        if figure_id not in order:
+            result.append((figure_id, figure.name, figure_id, None))
+    return result or [('warrior', 'Воин', 'hex', None)]
 
 
 class PaletteToggle(Layer):

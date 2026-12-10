@@ -63,9 +63,14 @@ class Score:
 
 
 def influence_of(tilemap):
-    """Карта влияния для текущего положения на поле."""
-    from hexawar.core.rules import tiles_of
-    return influence_map(tiles_of(tilemap), tilemap.cols, tilemap.rows)
+    """Карта влияния для текущего положения на поле.
+
+    Делегирует в rules.influence_of: там же учитываются зоны фигур. Два
+    независимых расчёта разошлись бы, и контроль на табло не совпал бы с
+    контролем, по которому снимаются гексы.
+    """
+    from hexawar.core.rules import influence_of as rules_influence
+    return rules_influence(tilemap)
 
 
 def score_with(tilemap, influence, owner):
@@ -73,15 +78,29 @@ def score_with(tilemap, influence, owner):
 
     Отдельная функция нужна ИИ: он перебирает ходы и считает счёт много раз
     на одном и том же поле, а пересчёт влияния — самая дорогая часть.
+
+    Цикл написан без создания кортежей и лишних обращений: по профилю он
+    вызывается тысячи раз за один ход ИИ, и накладные расходы на кортеж
+    оказываются заметнее самой работы.
     """
     hexes = 0
     stars = 0
+    black_first = owner == BLACK
     for row, tiles in enumerate(tilemap.tiles):
-        for col, tile in enumerate(tiles):
+        y = row
+        for col in range(len(tiles)):
+            tile = tiles[col]
             if tile.owner == owner:
                 hexes += 1
-            entry = influence.get((col, row))
-            if entry is not None and entry.controlled_by(owner):
+            entry = influence.get((col, y))
+            if entry is None:
+                continue
+            # Порог контроля: перевес в пользу стороны не меньше трёх.
+            net = entry.black - entry.white
+            if black_first:
+                if net >= CONTROL_THRESHOLD:
+                    stars += 1
+            elif -net >= CONTROL_THRESHOLD:
                 stars += 1
     return Score(hexes, stars)
 

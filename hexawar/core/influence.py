@@ -88,13 +88,21 @@ class Influence:
 EMPTY = Influence()
 
 
-def influence_map(tiles, cols, rows):
+def influence_map(tiles, cols, rows, figures=None):
     """Считает влияние на все клетки карты.
 
     tiles — отображение (col, row) -> владелец для занятых клеток. Принимаем
     именно его, а не TileMap: так функцию можно проверять на обычном словаре
     и переиспользовать в правилах без лишних связей.
+
+    figures — необязательное отображение (col, row) -> тип фигуры. Если его
+    нет, каждая фигура влияет как воин: сила 1 на шесть соседей. Так старые
+    вызовы и тесты работают без изменений, а новый движок только добавляет
+    сведения о зонах.
     """
+    if figures:
+        return _influence_from_figures(tiles, cols, rows, figures)
+
     result = {}
     for (col, row), owner in tiles.items():
         if owner not in (BLACK, WHITE):
@@ -110,6 +118,39 @@ def influence_map(tiles, cols, rows):
                 current.black += 1
             else:
                 current.white += 1
+    return result
+
+
+def _influence_from_figures(tiles, cols, rows, figures):
+    """Влияние с учётом зон фигур.
+
+    Зона фигуры — отображение смещений в axial-координатах и силы. Смещения
+    заданы относительно самой фигуры, поэтому она влияет одинаково с любой
+    клетки поля.
+    """
+    from hexawar.core import hexgrid
+    from hexawar.core.figures import figure_power, warrior_power
+
+    result = {}
+    for (col, row), owner in tiles.items():
+        if owner not in (BLACK, WHITE):
+            continue
+        figure_id = figures.get((col, row))
+        power = figure_power(figure_id) if figure_id else warrior_power()
+        for (dq, dr), value in power.items():
+            # Смещение в axial складывается с axial-координатой фигуры.
+            q, r = hexgrid.offset_to_axial(col, row)
+            cell = hexgrid.axial_to_offset(q + dq, r + dr)
+            if not (0 <= cell[0] < cols and 0 <= cell[1] < rows):
+                continue
+            current = result.get(cell)
+            if current is None:
+                current = Influence()
+                result[cell] = current
+            if owner == BLACK:
+                current.black += value
+            else:
+                current.white += value
     return result
 
 

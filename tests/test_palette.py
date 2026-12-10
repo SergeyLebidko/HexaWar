@@ -154,7 +154,12 @@ class FigureIconTest(unittest.TestCase):
                                      'значок выходит за низ гекса')
 
     def test_icon_below_markers(self):
-        """Значок стоит под маркерами, не наезжая на них."""
+        """Значок стоит под маркерами, не наезжая на них.
+
+        Проверяется звезда, а не точки: на клетке со значком подъём
+        считается именно по ней. Точки выходят ниже, но они рисуются на
+        клетках без значка, где маркеры стоят по центру.
+        """
         from config import MAP_SIZES
         from hexawar.view import sprites
 
@@ -165,11 +170,49 @@ class FigureIconTest(unittest.TestCase):
                 map_config.set_size(size)
                 _, cy = sprites.figure_icon_center(0, 0, radius)
                 icon_top = cy - sprites.figure_icon_size() / 2
-                markers_bottom = (-sprites.MARKER_LIFT
-                                  + rect_dot_reach(radius))
+                # Низ звезды — по видимому контуру, а не по границе
+                # картинки: у SVG снизу есть поле, и оно не должно
+                # считаться просветом.
+                star_size = sprites._star_size(radius)
+                star_bottom = (-sprites.marker_lift() + star_size / 2
+                               - sprites._star_pad_bottom(star_size))
                 self.assertGreaterEqual(
-                    icon_top, markers_bottom - 1,
-                    'значок %d px задевает маркеры' % sprites.figure_icon_size())
+                    icon_top, star_bottom + 1,
+                    'значок %d px задевает звезду: верх %.1f, низ звезды %.1f'
+                    % (sprites.figure_icon_size(), icon_top, star_bottom))
+                # Зазор должен быть небольшим: маркеры стоят вплотную к
+                # значку, а не у верха клетки. Большой промежуток читается
+                # как пустая полоса между ними.
+                self.assertLessEqual(
+                    icon_top - star_bottom, 8,
+                    'между звездой и значком %.1f px — слишком много'
+                    % (icon_top - star_bottom))
+
+    def test_group_is_centred(self):
+        """Маркеры и значок вместе стоят по центру клетки.
+
+        Пара читается как одно целое: если её верх и низ несимметричны
+        относительно центра гекса, клетка выглядит съехавшей, даже когда
+        каждый элемент по отдельности на месте.
+        """
+        from config import MAP_SIZES
+        from hexawar.view import sprites
+
+        for size in ('S', 'M', 'L'):
+            spec = MAP_SIZES[size]
+            with self.subTest(size=size):
+                radius = spec['step_y'] / 1.5
+                map_config.set_size(size)
+
+                star_size = sprites._star_size(radius)
+                group_top = -sprites.marker_lift() - star_size / 2
+                _, icon_centre = sprites.figure_icon_center(0, 0, radius)
+                group_bottom = icon_centre + sprites.figure_icon_size() / 2
+                middle = (group_top + group_bottom) / 2
+
+                self.assertAlmostEqual(
+                    middle, 0, delta=3,
+                    msg='группа смещена от центра клетки на %.1f px' % middle)
 
     def test_draw_puts_pixels_inside_cell(self):
         """Реальная отрисовка кладёт пиксели внутри клетки, а не вне её."""
@@ -280,9 +323,12 @@ class FigureIconTest(unittest.TestCase):
                     if worst is None or margin < worst:
                         worst = margin
 
-                self.assertGreater(worst, 0,
-                                   'кружок перекрывает фаску: зазор %.1f px'
-                                   % worst)
+                # Не просто «не перекрывает»: между кружком и фаской должен
+                # оставаться видимый просвет. Вплотную прижатый кружок
+                # читается как касание скоса клетки.
+                self.assertGreaterEqual(
+                    worst, 3.0,
+                    'кружок почти касается фаски: зазор %.1f px' % worst)
 
     def test_drawn_circle_avoids_bevel(self):
         """Нарисованный кружок не заходит на фаску.
@@ -406,7 +452,7 @@ class FigureIconTest(unittest.TestCase):
                 map_config.set_size(size)
                 plain = cache.zone_sprite(3, 0, lift=0)
                 lifted = cache.zone_sprite(3, 0,
-                                           lift=sprites.MARKER_LIFT)
+                                           lift=sprites.marker_lift())
                 height = plain.get_size()[1]
 
                 def centre_y(sprite):
@@ -436,7 +482,7 @@ class FigureIconTest(unittest.TestCase):
             with self.subTest(size=size):
                 map_config.set_size(size)
                 radius = MAP_SIZES[size]['step_y'] / 1.5
-                lift = sprites.MARKER_LIFT
+                lift = sprites.marker_lift()
 
                 def centre_y(surface, at_end):
                     points = [(x, y) for y in range(300) for x in range(300)
@@ -481,7 +527,7 @@ class FigureIconTest(unittest.TestCase):
             with self.subTest(size=size):
                 map_config.set_size(size)
                 radius = MAP_SIZES[size]['step_y'] / 1.5
-                lift = sprites.MARKER_LIFT
+                lift = sprites.marker_lift()
 
                 animated = pg.Surface((300, 300), pg.SRCALPHA)
                 sprites.draw_marker_transition(

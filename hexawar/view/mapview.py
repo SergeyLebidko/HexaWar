@@ -261,7 +261,7 @@ class MapView(Layer):
 
         # Подъём нужен только когда под маркерами стоит значок: без него
         # маркеры остаются в центре клетки, как раньше.
-        lift = sprites.MARKER_LIFT if tile.figure else 0
+        lift = sprites.marker_lift(scale) if tile.figure else 0
 
         if state is None:
             if net:

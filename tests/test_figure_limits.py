@@ -29,11 +29,31 @@ def make_session(size='M', limit=40):
 
 class LimitsBySizeTest(unittest.TestCase):
     def test_every_size_has_limits(self):
+        """Лимиты заданы для всех сильных фигур на каждом размере.
+
+        Список сверяется с каталогом figures: новая фигура не должна
+        оказаться без лимита — иначе её можно было бы ставить без счёта.
+        """
+        from hexawar.core import figures
+
+        strong = sorted(fid for fid in figures.load_all()
+                        if fid != 'warrior')
+        for size in ('S', 'M', 'L'):
+            with self.subTest(size=size):
+                self.assertEqual(sorted(default_figure_limits(size)), strong)
+
+    def test_drones_outnumber_mortars(self):
+        """Дронов не меньше, чем миномётов, и на большой карте больше.
+
+        Фигуры почти равны по силе, но дрон разбросан шире — он отзывается
+        на большее число мест, поэтому его и разрешено больше.
+        """
         for size in ('S', 'M', 'L'):
             with self.subTest(size=size):
                 limits = default_figure_limits(size)
-                self.assertEqual(sorted(limits),
-                                 ['dugou', 'machine_gun', 'officer'])
+                self.assertGreaterEqual(limits['drone'], limits['mortar'])
+        self.assertGreater(default_figure_limits('L')['drone'],
+                           default_figure_limits('L')['mortar'])
 
     def test_bigger_map_allows_more(self):
         """На большей карте фигур больше, на маленькой меньше всего."""

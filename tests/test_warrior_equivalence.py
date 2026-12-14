@@ -133,14 +133,23 @@ class FigureZonesTest(unittest.TestCase):
         reach = max(distance((0, 0), cell) for cell in power)
         self.assertGreater(reach, 1)
 
-    def test_officer_alone_never_controls(self):
-        """Одна фигура силы 2 не даёт контроля: порог 3 не достигнут."""
+    def test_figure_alone_never_controls(self):
+        """Одна фигура не даёт контроля: сила клетки ниже порога.
+
+        Список берётся из каталога, а не переписан руками: у каждой новой
+        фигуры сила клетки тоже не должна доходить до порога. Сила задана
+        как 1 или 2 — это договорённость формата, и контроль начинается с 3.
+        """
         from hexawar.core.influence import CONTROL_THRESHOLD
 
-        for figure_id in ('warrior', 'officer', 'dugou', 'machine_gun'):
+        figures_loaded = figures.load_all()
+        self.assertTrue(figures_loaded, 'каталог фигур пуст')
+        for figure_id, figure in figures_loaded.items():
             with self.subTest(figure=figure_id):
-                power = figures.figure_power(figure_id)
-                self.assertLess(max(power.values()), CONTROL_THRESHOLD)
+                self.assertTrue(figure.power, 'у фигуры нет клеток')
+                self.assertGreaterEqual(min(figure.power.values()), 1)
+                self.assertLessEqual(max(figure.power.values()),
+                                     CONTROL_THRESHOLD - 1)
 
 
 if __name__ == '__main__':

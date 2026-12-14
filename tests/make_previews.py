@@ -40,13 +40,13 @@ def build(size='M'):
     tilemap = TileMap()
     tilemap.demo_split()
     # На превью показываем сильные фигуры: иначе не видно ни значков на
-    # поле, ни того, что палитра ими пользуется.
+    # поле, ни того, что палитра ими пользуется. Набор берётся из каталога,
+    # поэтому новая фигура попадёт на снимок сама.
     from hexawar.core.figures import load_all
-    if 'officer' in load_all():
-        for cell, figure_id in (((6, 4), 'officer'),
-                                ((8, 6), 'dugou'),
-                                ((7, 8), 'machine_gun')):
-            tilemap.set_owner(cell[0], cell[1], 2, figure_id)
+    strong = [fid for fid in load_all() if fid != 'warrior']
+    spots = ((6, 4), (8, 6), (7, 8), (5, 6), (9, 4), (7, 5))
+    for cell, figure_id in zip(spots, strong):
+        tilemap.set_owner(cell[0], cell[1], 2, figure_id)
 
     # Камера всегда вписывает карту — так же, как это делает игра при
     # переключении размера. Превью должны совпадать с тем, что видит игрок.

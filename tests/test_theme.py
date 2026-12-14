@@ -27,6 +27,7 @@ REQUIRED_KEYS = (
     'background_noise_mode', 'vignette', 'map_shadow',
     'seam', 'empty_fill', 'black_fill', 'white_fill',
     'hover_glow', 'hover_edge', 'figure_accent', 'figure_plate',
+    'zone_fill', 'zone_edge',
     'figure_plate_edge',
     'text_primary', 'text_secondary', 'text_shadow',
     'panel_fill', 'panel_border', 'panel_shadow',

@@ -36,6 +36,82 @@ def check(name, condition, details=''):
         failures.append(name)
 
 
+def check_zone_preview(game):
+    """Подсветка зоны влияния: появляется под курсором и исчезает за ним.
+
+    Проверяется через настоящий кадр: заливка ложится на клетки зоны даже
+    там, где уже стоит гекс — иначе предпросмотр был бы виден только на
+    пустом поле.
+    """
+    from hexawar.core.session import BLACK, WHITE
+    from hexawar.view import influence_view
+
+    game.new_game('M')
+    game.tilemap.clear()
+    game.animator.clear()
+    # Своя фигура со значком и пустое место рядом.
+    game.tilemap.set_owner(4, 4, BLACK, 'officer')
+    game.tilemap.set_owner(6, 4, WHITE)
+    game._sync_session()
+
+    view = game.mapview
+    zone = influence_view.zone_cells(game.tilemap, (4, 4), 'officer')
+    zone_cells_only = [cell for cell, _ in zone]
+    self_cell = zone_cells_only[0]
+
+    # Клетка зоны, на которой уже стоит гекс другого игрока. Ищем такую,
+    # а не задаём координату вручную: у каждой фигуры своя форма зоны, и
+    # «шестая клетка справа» у офицера может оказаться вне её.
+    occupied = [cell for cell in zone_cells_only
+                if game.tilemap.tiles[cell[1]][cell[0]].owner]
+    if not occupied:
+        # Пустая карта — поставим белый гекс на одну из клеток зоны.
+        target = zone_cells_only[len(zone_cells_only) // 2]
+        game.tilemap.set_owner(target[0], target[1], WHITE)
+        game._sync_session()
+        occupied = [target]
+
+    view.set_hover(None, None)
+    game.renderer.invalidate_all()
+    game.renderer.draw()
+    x, y = view.screen_center(*self_cell)
+    point = (int(x), int(y))
+    plain = game.sc.get_at(point)[:3]
+
+    view.set_hover((4, 4), 'officer')
+    game.renderer.invalidate_all()
+    game.renderer.draw()
+    tinted = game.sc.get_at(point)[:3]
+
+    check('зона влияния закрашивает клетки под курсором',
+          tinted != plain,
+          'клетка %s не изменилась: %s' % (self_cell, plain))
+
+    # Зона рисуется и поверх стоящего гекса: иначе предпросмотр был бы
+    # виден только на пустом поле.
+    occuped_cell = occupied[0]
+    x, y = view.screen_center(*occuped_cell)
+    occuped_point = (int(x), int(y))
+    on_tile = game.sc.get_at(occuped_point)[:3]
+    view.set_hover(None, None)
+    game.renderer.invalidate_all()
+    game.renderer.draw()
+    without = game.sc.get_at(occuped_point)[:3]
+    check('зона видна поверх стоящего гекса',
+          on_tile != without,
+          'гекс %s не подсветился: %s против %s'
+          % (occuped_cell, on_tile, without))
+
+    # После ухода курсора подсветка снимается целиком.
+    view.set_hover(None, None)
+    game.renderer.invalidate_all()
+    game.renderer.draw()
+    cleared = game.sc.get_at(point)[:3]
+    check('после ухода курсора зона исчезает',
+          cleared == plain,
+          'остался след: %s вместо %s' % (cleared, plain))
+
+
 def check_hover_keeps_tile(game):
     """Клетка под курсором не меняет заливку — только получает кольцо.
 
@@ -449,6 +525,7 @@ def main():
     check('кадр собирается', True)
 
     check_hover_keeps_tile(game)
+    check_zone_preview(game)
     check_tiles_have_no_gaps(game)
     check_seam_uniform(game)
     check_view_can_shift(game)

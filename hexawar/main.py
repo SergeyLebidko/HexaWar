@@ -254,6 +254,9 @@ class Game:
         """Общие действия после любого хода: анимации, обновление, конец."""
         self._sync_session()
         self._start_animations(report, before_zones)
+        # Под курсором мог оказаться другой гекс: ход его поставил или снял,
+        # значит и зона предпросмотра изменилась.
+        self._refresh_zone_preview()
         self.renderer.invalidate_all()
         if self.session.over:
             self._finish()
@@ -415,7 +418,35 @@ class Game:
         # Сообщение снимается при новом наведении, иначе оно залипает.
         self.hud.set_hint('')
         cell = self._tile_under(event.pos)
-        self.mapview.set_hover(cell)
+        self.mapview.set_hover(cell, self._figure_for_zone(cell))
+
+    def _figure_for_zone(self, cell):
+        """Какую фигуру показать в предпросмотре зоны под курсором.
+
+        На занятой клетке — ту, что там стоит: игроку полезно видеть, на что
+        влияет своя фигура и чем угрожает чужая. На пустой — ту, что выбрана
+        в палитре: это предпросмотр будущего хода.
+        """
+        if cell is None:
+            return None
+        tile = self.tilemap.tile(*cell)
+        if tile is None:
+            return None
+        if tile.owner:
+            return tile.figure
+        return self._selected_figure()
+
+    def _refresh_zone_preview(self):
+        """Пересчитывает зону под курсором, не дожидаясь движения мыши.
+
+        Нужна, когда меняется выбранная фигура: клетка под курсором та же,
+        а зона у неё уже другая.
+        """
+        cell = self.mapview.hover
+        if cell is None:
+            return
+        self.mapview.set_hover(cell, self._figure_for_zone(cell))
+        self.renderer.invalidate_all()
 
     def _blocked(self):
         """Перекрыт ли доступ к карте открытым экраном."""
@@ -485,7 +516,11 @@ class Game:
             self.mapview.invalidate_all()
             self.renderer.invalidate_all()
         elif isinstance(action, tuple) and action[0] == 'pick':
-            self.palette.select(action[1])
+            if self.palette.select(action[1]):
+                # Курсор стоит на месте, но предпросмотр зоны уже другой:
+                # без этого пришлось бы шевельнуть мышью, чтобы увидеть
+                # зону вновь выбранной фигуры.
+                self._refresh_zone_preview()
         elif action == 'start':
             self.new_game(self.start_screen.selected,
                           self.start_screen.human_side,

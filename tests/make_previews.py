@@ -85,7 +85,17 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
 
     sc, view, hud, renderer = build('M')
-    view.set_hover((7, 6))
+    # Курсор над фигурой: на снимке видно и кольцо, и подсветку её зоны
+    # влияния. Берём не первую попавшуюся, а фигуру с компактной зоной:
+    # у пулемёта тридцать клеток врозь, и на превью это читается как шум.
+    spots = ((6, 4), (8, 6), (7, 8), (5, 6), (9, 4), (7, 5))
+    for cell in spots:
+        tile = view.tilemap.tiles[cell[1]][cell[0]]
+        if tile.figure == 'officer':
+            view.set_hover(cell, tile.figure)
+            break
+    else:
+        view.set_hover((7, 6))
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-dark.png')

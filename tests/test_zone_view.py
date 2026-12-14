@@ -244,5 +244,84 @@ class OutlineQualityTest(unittest.TestCase):
         self.assertTrue(right_edge, 'у спрайта нет правого ребра')
 
 
+class ZoneCellsTest(unittest.TestCase):
+    """Клетки, на которые повлияет фигура, — основа предпросмотра зоны.
+
+    Функция обязана совпадать с правилами: если предпросмотр покажет не те
+    клетки, игрок увидит одно, а случится другое.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        setup()
+
+    def _tilemap(self):
+        from hexawar.core.tilemap import TileMap
+        return TileMap(11, 11)
+
+    def test_matches_figure_power(self):
+        """Число клеток зоны равно числу смещений у фигуры."""
+        from hexawar.core import figures
+        from hexawar.view import influence_view
+
+        tilemap = self._tilemap()
+        for figure_id in (None, 'officer', 'dugou', 'machine_gun',
+                          'mortar', 'drone', 'howitzer'):
+            with self.subTest(figure=figure_id):
+                power = (figures.figure_power(figure_id) if figure_id
+                         else figures.warrior_power())
+                cells = influence_view.zone_cells(tilemap, (5, 5), figure_id)
+                self.assertEqual(len(cells), len(power))
+
+    def test_own_cell_not_included(self):
+        """Фигура не влияет на свою клетку — как и в правилах."""
+        from hexawar.view import influence_view
+
+        tilemap = self._tilemap()
+        for figure_id in (None, 'officer', 'howitzer'):
+            with self.subTest(figure=figure_id):
+                cells = [cell for cell, _ in
+                         influence_view.zone_cells(tilemap, (5, 5), figure_id)]
+                self.assertNotIn((5, 5), cells)
+
+    def test_outside_map_is_dropped(self):
+        """Клетки за краем карты в предпросмотр не попадают."""
+        from hexawar.view import influence_view
+
+        tilemap = self._tilemap()
+        cells = influence_view.zone_cells(tilemap, (0, 0), 'howitzer')
+        for cell, _ in cells:
+            self.assertTrue(tilemap.in_bounds(*cell),
+                            'за краем карты: %s' % (cell,))
+        self.assertLess(len(cells), 42,
+                        'у края карты зона обязана быть меньше полной')
+
+    def test_strength_is_preserved(self):
+        """Сила клетки берётся из фигуры, а не равна единице.
+
+        У офицера все шесть клеток силой 2, у гаубицы — только шесть из
+        сорока двух. Предпросмотр обязан это различать: по силе выбирается
+        насыщенность заливки.
+        """
+        from hexawar.view import influence_view
+
+        tilemap = self._tilemap()
+        officer = [value for _, value in
+                   influence_view.zone_cells(tilemap, (5, 5), 'officer')]
+        howitzer = [value for _, value in
+                    influence_view.zone_cells(tilemap, (5, 5), 'howitzer')]
+        self.assertEqual(set(officer), {2})
+        self.assertEqual(set(howitzer), {1, 2})
+
+    def test_figure_absent_means_warrior(self):
+        """None — это воин: зона из шести соседей."""
+        from hexawar.view import influence_view
+
+        tilemap = self._tilemap()
+        cells = influence_view.zone_cells(tilemap, (5, 5), None)
+        self.assertEqual(len(cells), 6)
+        self.assertEqual({value for _, value in cells}, {1})
+
+
 if __name__ == '__main__':
     unittest.main()

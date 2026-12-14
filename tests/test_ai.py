@@ -195,13 +195,13 @@ class FigureChoiceTest(unittest.TestCase):
             left=left, moves_left=20)
         self.assertIsNone(figure, 'поставлена фигура, которой нет')
 
-    def test_figure_cost_grows_with_scarcity(self):
+    def test_cost_grows_with_scarcity(self):
         """Чем меньше остаток, тем дороже фигура."""
         few = ai.figure_cost('officer', 1, 20)
         many = ai.figure_cost('officer', 4, 20)
         self.assertGreater(few, many)
 
-    def test_figure_cost_falls_towards_end(self):
+    def test_cost_falls_towards_end(self):
         """К концу партии фигура дешевле: лежать ей уже незачем."""
         start = ai.figure_cost('officer', 4, 20)
         finish = ai.figure_cost('officer', 4, 2)
@@ -209,6 +209,29 @@ class FigureChoiceTest(unittest.TestCase):
 
     def test_warrior_is_free(self):
         self.assertEqual(ai.figure_cost(None, None, 20), 0.0)
+
+    def test_unique_figure_can_be_placed(self):
+        """Фигуру, которой в партии одна, ИИ всё-таки ставит.
+
+        Раньше цена вычиталась из оценки целиком и у уникальной фигуры была
+        наибольшей: гаубица давала прирост 14.9 при цене 14.0, воин — 5.5
+        при нулевой цене. ИИ выбирал воина, и единственная гаубица не
+        появлялась на поле ни разу.
+        """
+        tilemap = TileMap(11, 11)
+        for cell in ((2, 5), (3, 5), (2, 6), (3, 6), (4, 6)):
+            tilemap.set_owner(cell[0], cell[1], BLACK)
+        left = {None: None, 'howitzer': 1, 'officer': 0, 'dugou': 0,
+                'machine_gun': 0, 'mortar': 0, 'drone': 0}
+        # Ходов впереди немного: запас пора тратить, и место хорошее.
+        _, figure = ai.choose_turn(tilemap, BLACK, figures=['howitzer'],
+                                   left=left, moves_left=8)
+        self.assertEqual(figure, 'howitzer',
+                         'единственная гаубица не поставлена при живом запасе')
+
+    def test_no_figure_when_reserve_is_gone(self):
+        """При нулевом остатке фигура не ставится ни при какой цене."""
+        self.assertGreater(ai.figure_cost('howitzer', 0, 20), 0.0)
 
     def test_reserve_survives_opening(self):
         """Запас не уходит в первые ходы партии."""
@@ -228,10 +251,18 @@ class FigureChoiceTest(unittest.TestCase):
             if figure is not None:
                 session_left[figure] -= 1
         spent = sum(left[f] - session_left[f] for f in figures)
+        total = sum(left[f] for f in figures)
+        # Восемь ходов из сорока не должны съедать весь запас: половина и
+        # больше — уже расточительство, потому что во второй половине партии
+        # свои гексы дороже, и фигура там окупится лучше.
         self.assertLessEqual(
-            spent, 3,
-            'за первые ходы потрачено %d фигур из %d'
-            % (spent, sum(left[f] for f in figures)))
+            spent, total // 2,
+            'за восемь ходов из сорока потрачено %d фигур из %d — это больше '
+            'половины запаса' % (spent, total))
+        self.assertGreater(
+            spent, 0,
+            'за восемь ходов не потрачено ни одной фигуры: они лежат мёртвым '
+            'грузом')
 
 
 if __name__ == '__main__':

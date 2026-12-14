@@ -477,6 +477,26 @@ def main():
     check('повторный ход в занятую клетку не проходит',
           session.moves == before_moves, str(session.moves))
 
+    # --- фигура по умолчанию зависит от палитры ---
+    # Панель — единственное место, где выбирают тип фигуры. Когда её не
+    # видно, выбранная фигура не должна срабатывать: игрок закрыл панель и
+    # ждёт простого хода, а не траты последней гаубицы.
+    game.new_game('M')
+    game.palette.open()
+    game.palette.select('howitzer')
+    check('открытая панель отдаёт выбранную фигуру',
+          game._selected_figure() == 'howitzer',
+          'получено %s' % (game._selected_figure(),))
+    game.palette.close()
+    check('закрытая панель ставит только воина',
+          game._selected_figure() is None,
+          'получено %s' % (game._selected_figure(),))
+    game.palette.open()
+    check('выбор сохраняется при повторном открытии',
+          game._selected_figure() == 'howitzer',
+          'получено %s' % (game._selected_figure(),))
+    game.palette.close()
+
     # --- подсказка о запрете ---
     game.new_game('S')
     game.session.current = game.session.current

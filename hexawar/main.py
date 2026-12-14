@@ -286,7 +286,16 @@ class Game:
         self._after_turn(report, before)
 
     def _selected_figure(self):
-        """Тип фигуры, выбранный в палитре; None — обычный воин."""
+        """Какая фигура поставится кликом по клетке; None — обычный воин.
+
+        При закрытой палитре ставится только воин. Панель — единственное
+        место, где выбирают тип, и когда её не видно, выбранная в ней фигура
+        не должна срабатывать: игрок закрыл панель и ждёт простого хода, а не
+        траты последней гаубицы. Выбор при этом не сбрасывается — открыв
+        панель снова, игрок увидит прежнюю фигуру.
+        """
+        if not self.palette.visible:
+            return None
         figure_id = self.palette.selected
         if figure_id == 'warrior':
             return None
@@ -518,6 +527,9 @@ class Game:
             self.start_screen.toggle_limit()
         elif action == 'toggle_palette':
             self.palette.toggle()
+            # Закрытая панель меняет фигуру по умолчанию на воина, значит и
+            # предпросмотр зоны под курсором должен смениться сразу.
+            self._refresh_zone_preview()
             self.renderer.invalidate_all()
         elif action == 'reset_view':
             self.camera.set_map(map_config.width, map_config.height)

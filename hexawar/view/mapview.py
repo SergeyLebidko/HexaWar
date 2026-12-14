@@ -140,8 +140,8 @@ class MapView(Layer):
         """Синее кольцо вокруг клетки под курсором.
 
         Отдельный проход поверх швов и маркеров: кольцо должно быть целым на
-        любом соседстве. Рисуется спрайтом из кэша, поэтому стоит столько же,
-        сколько обычная клетка.
+        любом соседстве. Берётся спрайт, в котором прозрачно всё, кроме
+        кольца, — иначе заливка пустой клетки закрыла бы гекс под курсором.
         """
         if self.hover is None:
             return
@@ -149,17 +149,16 @@ class MapView(Layer):
         if not self.tilemap.in_bounds(col, row):
             return
         x, y = self.screen_center(col, row)
-        sprite = cache.hex_sprite(0, hover=True, border=False, **options)
+        sprite = cache.hover_ring(**options)
         self._blit(sprite, x, y, rect)
 
-    def _draw_tile(self, tile, rect, options, hover=False):
+    def _draw_tile(self, tile, rect, options):
         state = None
         if self.animator is not None:
             state = self.animator.hex_state((tile.col, tile.row))
 
         if state is None:
-            sprite = cache.hex_sprite(tile.owner, hover=hover, border=False,
-                                      **options)
+            sprite = cache.hex_sprite(tile.owner, border=False, **options)
             x, y = self.screen_center(tile.col, tile.row)
             self._blit(sprite, x, y, rect)
             return

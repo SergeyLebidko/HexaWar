@@ -153,7 +153,7 @@ def _add_bevel(layer, cx, cy, radius, scale, fill, width, step):
 
 
 def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
-                    glow=None, volume=False):
+                    volume=False):
     """Собирает гекс как спрайт: заливка и, при желании, граница.
 
     Контур берётся из шагов сетки, а не из радиуса: только так вершины
@@ -164,9 +164,12 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
     fill — цвет заливки клетки;
     border — цвет границы между клетками или None, если границу рисует
     карта отдельным проходом;
-    pad — запас вокруг гекса под кольцо подсветки;
-    glow — цвет подсветки (используется для ячейки под курсором);
+    pad — запас вокруг гекса, чтобы соседние спрайты не обрезали край;
     volume — добавить фаску по рёбрам (только для гексов игроков).
+
+    Подсветки здесь нет намеренно: она рисуется отдельным слоем поверх
+    клетки (см. ``make_hover_ring``). Иначе спрайт приносил бы с собой
+    заливку и закрывал гекс под курсором.
     """
     size = int(2 * (radius * scale + pad)) + 2
     cx = cy = size / 2
@@ -188,21 +191,31 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
         width = max(1, int(round(SEAM_WIDTH * scale)))
         pg.draw.polygon(layer, border, body, width)
 
-    if glow:
-        # Подсветка — замкнутое кольцо по всей кромке, в два слоя. Подсвеченная
-        # клетка рисуется последней, поэтому её кольцо ложится поверх соседей.
-        #
-        # Внешний слой — тёмная подложка: сам синий на пустой серой клетке
-        # почти не отличается от заливки, и без каймы кольцо пропадает. Оба
-        # слоя идут по точной кромке гекса, без сжатия внутрь: иначе между
-        # кольцом и швом соседней клетки остаётся серый просвет.
-        glow_points = hexagon_from_steps(cx, cy, map_config.step_x * scale,
-                                         map_config.step_y * scale)
-        edge_width = max(2, int(round(HOVER_EDGE_WIDTH * scale)))
-        ring_width = max(2, int(round(HOVER_WIDTH * scale)))
-        pg.draw.polygon(layer, theme['hover_edge'], glow_points, edge_width)
-        pg.draw.polygon(layer, glow, glow_points, ring_width)
+    return layer.convert_alpha()
 
+
+def make_hover_ring(radius, scale=1.0, pad=SPRITE_PAD):
+    """Только кольцо подсветки, без заливки клетки.
+
+    Отдельная функция нужна потому, что подсветка рисуется поверх уже
+    готовой клетки. Если взять обычный спрайт гекса и попросить у него
+    кольцо, он принесёт с собой заливку пустой клетки — и гекс под курсором
+    исчезнет, сменившись серым. Здесь в слое прозрачно всё, кроме кольца.
+
+    Кольцо двойное: тёмно-синяя кайма шире и яркий синий поверх. Кайма
+    отделяет кольцо от любой заливки — на пустой серой клетке синий сам по
+    себе почти не отличается от неё.
+    """
+    size = int(2 * (radius * scale + pad)) + 2
+    cx = cy = size / 2
+    layer = pg.Surface((size, size), pg.SRCALPHA)
+
+    points = hexagon_from_steps(cx, cy, map_config.step_x * scale,
+                                map_config.step_y * scale)
+    edge_width = max(2, int(round(HOVER_EDGE_WIDTH * scale)))
+    ring_width = max(2, int(round(HOVER_WIDTH * scale)))
+    pg.draw.polygon(layer, theme['hover_edge'], points, edge_width)
+    pg.draw.polygon(layer, theme['hover_glow'], points, ring_width)
     return layer.convert_alpha()
 
 
@@ -857,6 +870,7 @@ class SpriteCache:
     def __init__(self):
         self._cache = {}
         self._zone_cache = {}
+        self._hover_cache = {}
 
     @staticmethod
     def quantize(scale):
@@ -868,6 +882,7 @@ class SpriteCache:
     def clear(self):
         self._cache = {}
         self._zone_cache = {}
+        self._hover_cache = {}
 
     def zone_sprite(self, net, owner=0, scale=1.0, lift=0):
         """Маркеры влияния для клетки с владельцем owner.
@@ -896,7 +911,9 @@ class SpriteCache:
         """Спрайт гекса.
 
         owner — 0 для пустой ячейки, 1 и 2 для игроков;
-        hover — подсветка кольцом;
+        hover — оставлен для совместимости и на отрисовку не влияет:
+        подсветка теперь отдельный спрайт без заливки (см. ``hover_ring``),
+        иначе она закрывала бы гекс под курсором;
         border — рисовать ли границу клетки.
         """
         quantized = self.quantize(scale)
@@ -910,11 +927,25 @@ class SpriteCache:
             theme.tile_fill(owner),
             theme.seam if border else None,
             scale=quantized,
-            glow=theme['hover_glow'] if hover else None,
             # Грани получают только гексы игроков: у пустых ячеек их нет.
             volume=volume.enabled and bool(owner),
         )
         self._cache[key] = sprite
+        return sprite
+
+    def hover_ring(self, scale=1.0):
+        """Спрайт кольца подсветки — только кольцо, без заливки.
+
+        Отдельно от ``hex_sprite``: кольцо рисуется поверх готовой клетки,
+        и спрайт с заливкой закрыл бы гекс под курсором.
+        """
+        quantized = self.quantize(scale)
+        key = (theme.name, quantized)
+        cached = self._hover_cache.get(key)
+        if cached is not None:
+            return cached
+        sprite = make_hover_ring(map_config.radius, scale=quantized)
+        self._hover_cache[key] = sprite
         return sprite
 
 

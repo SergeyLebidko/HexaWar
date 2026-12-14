@@ -215,7 +215,7 @@ class SeamAndSizeTest(unittest.TestCase):
         from hexawar.settings import HOVER_WIDTH
 
         cache.clear()
-        sprite = cache.hex_sprite(0, hover=True)
+        sprite = cache.hover_ring()
         width, height = sprite.get_size()
         cx, cy = width / 2, height / 2
         corners = hexagon_from_steps(cx, cy, map_config.step_x,
@@ -241,6 +241,20 @@ class SeamAndSizeTest(unittest.TestCase):
                     break
             self.assertTrue(found, 'на ребре %d нет подсветки' % index)
 
+    def test_hover_ring_is_transparent_inside(self):
+        """Внутри кольца прозрачно: иначе заливка закроет гекс под курсором.
+
+        Это была настоящая ошибка: спрайт брался с owner=0, и клетка под
+        курсором становилась серой — гекс игрока пропадал.
+        """
+        cache.clear()
+        ring = cache.hover_ring()
+        width, height = ring.get_size()
+        for dx, dy in ((0, 0), (12, 0), (0, 12), (-12, 0), (0, -12)):
+            pixel = ring.get_at((int(width / 2) + dx, int(height / 2) + dy))
+            self.assertEqual(pixel[3], 0,
+                             'в центре кольца не прозрачно: %s' % (pixel,))
+
     def test_hover_ring_has_dark_backing(self):
         """Под кольцом есть тёмная кайма.
 
@@ -249,7 +263,13 @@ class SeamAndSizeTest(unittest.TestCase):
         смотреть.
         """
         cache.clear()
-        colors = sprite_colors(0, hover=True)
+        ring = cache.hover_ring()
+        colors = set()
+        for x in range(ring.get_width()):
+            for y in range(ring.get_height()):
+                pixel = ring.get_at((x, y))
+                if pixel[3] > 0:
+                    colors.add(pixel[:3])
         self.assertIn(theme['hover_glow'], colors)
         self.assertIn(theme['hover_edge'], colors)
         self.assertLess(sum(theme['hover_edge']) / 3,

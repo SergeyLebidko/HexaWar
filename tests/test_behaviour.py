@@ -36,6 +36,53 @@ def check(name, condition, details=''):
         failures.append(name)
 
 
+def check_hover_keeps_tile(game):
+    """Клетка под курсором не меняет заливку — только получает кольцо.
+
+    Здесь была настоящая ошибка: подсветка рисовалась спрайтом пустой
+    клетки, и гекс игрока под курсором пропадал, сменяясь серым.
+    """
+    game.new_game('M')
+    # Карта очищается целиком: проверка должна зависеть только от того, что
+    # расставлено здесь, а не от предыдущих шагов скрипта.
+    game.tilemap.clear()
+    game.animator.clear()
+    from hexawar.core.session import BLACK, WHITE
+    for col in (3, 4, 5):
+        game.tilemap.set_owner(col, 3, BLACK)
+        game.tilemap.set_owner(col, 5, WHITE)
+    game._sync_session()
+    from hexawar.theme import theme
+
+    view = game.mapview
+    # Точка смещена от центра: там могут стоять маркеры влияния, и они
+    # закрывают заливку независимо от подсветки.
+    offset = 16
+    for cell, expected in (((4, 3), theme.tile_fill(1)),
+                           ((4, 4), theme.tile_fill(0)),
+                           ((4, 5), theme.tile_fill(2))):
+        view.hover = None
+        view.invalidate_all()
+        game.renderer.invalidate_all()
+        game.renderer.draw()
+        x, y = view.screen_center(*cell)
+        point = (int(x) + offset, int(y))
+        before = game.sc.get_at(point)[:3]
+
+        view.hover = cell
+        view.invalidate_all()
+        game.renderer.invalidate_all()
+        game.renderer.draw()
+        after = game.sc.get_at(point)[:3]
+
+        check('подсветка не закрывает клетку %s' % (cell,),
+              before == after,
+              'было %s, стало %s' % (before, after))
+        check('под курсором заливка своего гекса %s' % (cell,),
+              after == expected,
+              'ожидалось %s, получено %s' % (expected, after))
+
+
 def check_tiles_have_no_gaps(game):
     """Внутри карты не должно быть прозрачных пикселей между гексами.
 
@@ -401,6 +448,7 @@ def main():
     game.renderer.draw()
     check('кадр собирается', True)
 
+    check_hover_keeps_tile(game)
     check_tiles_have_no_gaps(game)
     check_seam_uniform(game)
     check_view_can_shift(game)

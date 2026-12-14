@@ -323,5 +323,88 @@ class ZoneCellsTest(unittest.TestCase):
         self.assertEqual({value for _, value in cells}, {1})
 
 
+class ZoneStrengthLookTest(unittest.TestCase):
+    """Сила клетки в предпросмотре зоны видна глазом, а не только в данных.
+
+    Здесь была слабость: уровни различались одной лишь альфой, и на светлой
+    клетке контраст выходил 1.08 — разницы не было видно. Теперь у сильной
+    клетки есть вложенная рамка, то есть признак формы.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        setup()
+
+    def test_strong_cell_has_inner_frame(self):
+        """У клетки силы 2 внутри есть рамка цвета zone_edge_strong."""
+        from config import map_config
+        from hexawar.core.tilemap import TileMap
+        from hexawar.settings import H, W
+        from hexawar.view import influence_view
+        from hexawar.view.camera import Camera
+        from hexawar.view.hud import HUD_HEIGHT
+        from hexawar.view.mapview import ZoneOverlay
+
+        map_config.set_size('M')
+        tilemap = TileMap()
+        camera = Camera()
+        camera.set_viewport(0, HUD_HEIGHT, W, H)
+        camera.set_map(map_config.width, map_config.height, fit=True)
+        overlay = ZoneOverlay(pg.display.set_mode((W, H)), tilemap, camera)
+        overlay.set_preview(((5, 5), 'howitzer'))
+        overlay.invalidate_all()
+        overlay.render()
+
+        cells = influence_view.zone_cells(tilemap, (5, 5), 'howitzer')
+        strong = next(cell for cell, value in cells if value >= 2)
+        weak = next(cell for cell, value in cells if value <= 1)
+        edge_strong = theme['zone_edge_strong']
+
+        def count_near(center, radius=26):
+            cx, cy = int(center[0]), int(center[1])
+            found = 0
+            for dx in range(-radius, radius + 1):
+                for dy in range(-radius, radius + 1):
+                    x, y = cx + dx, cy + dy
+                    if not (0 <= x < overlay.surface.get_width()
+                            and 0 <= y < overlay.surface.get_height()):
+                        continue
+                    if overlay.surface.get_at((x, y))[:3] == edge_strong:
+                        found += 1
+            return found
+
+        strong_count = count_near(overlay.screen_center(*strong))
+        weak_count = count_near(overlay.screen_center(*weak))
+
+        self.assertGreater(strong_count, 10,
+                           'у сильной клетки нет вложенной рамки')
+        self.assertEqual(weak_count, 0,
+                         'у слабой клетки рамка быть не должна')
+
+    def test_strong_cell_is_darker(self):
+        """Заливка сильной клетки темнее слабой — второй признак."""
+        from hexawar.settings import ZONE_ALPHA_STRONG, ZONE_ALPHA_WEAK
+
+        self.assertGreater(ZONE_ALPHA_STRONG, ZONE_ALPHA_WEAK)
+        # Разница должна быть ощутимой, иначе смысла во втором признаке нет.
+        self.assertGreater(ZONE_ALPHA_STRONG - ZONE_ALPHA_WEAK, 40)
+
+    def test_howitzer_has_both_levels(self):
+        """У гаубицы в зоне есть и слабые, и сильные клетки.
+
+        Именно на ней проверяется различие: у офицера все клетки сильные,
+        и сравнивать не с чем.
+        """
+        from hexawar.core.tilemap import TileMap
+        from hexawar.view import influence_view
+
+        tilemap = TileMap(11, 11)
+        values = [value for _, value in
+                  influence_view.zone_cells(tilemap, (5, 5), 'howitzer')]
+        self.assertIn(1, values)
+        self.assertIn(2, values)
+        self.assertEqual(values.count(2), 6)
+
+
 if __name__ == '__main__':
     unittest.main()

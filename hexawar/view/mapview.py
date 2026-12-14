@@ -35,11 +35,136 @@ from config import map_config
 from hexawar.core.hexgrid import pixel_to_offset
 from hexawar.view import influence_view
 from hexawar.core.hexshape import hex_edge_points, hexagon_from_steps
-from hexawar.settings import SEAM_WIDTH
+from hexawar.settings import (SEAM_WIDTH, ZONE_ALPHA_STRONG,
+                              ZONE_ALPHA_WEAK, ZONE_INNER_SCALE)
 from hexawar.view import sprites
 from hexawar.view.renderer import Layer
 from hexawar.theme import theme
 from hexawar.view.sprites import cache
+
+
+class ZoneOverlay(Layer):
+    """Прозрачный слой поверх карты — только заливка зоны влияния.
+
+    Отдельный слой нужен из-за цены перерисовки. Карта рисует по гексу на
+    клетку в грязной области, и когда зона жила в ней же, каждый сдвиг
+    курсора с гаубицей тянул за собой перерисовку двухсот с лишним клеток:
+    её зона — шесть разбросанных кластеров, и общий прямоугольник покрывал
+    почти весь экран. Падение было с 206 до 34 кадров в секунду.
+
+    Здесь клетки не рисуются вовсе, поэтому сдвиг курсора стоит только
+    заливки зоны. Слой лежит выше карты, но ниже панелей.
+    """
+
+    def __init__(self, sc, tilemap, camera):
+        Layer.__init__(self, sc)
+        self.tilemap = tilemap
+        self.camera = camera
+        # (клетка, тип фигуры): чью зону показать. None — ничего не показано.
+        self.zone_preview = None
+        self.invalidate_all()
+
+    def set_map(self, tilemap, camera):
+        self.tilemap = tilemap
+        self.camera = camera
+        self.zone_preview = None
+        self.invalidate_all()
+
+    def screen_center(self, col, row):
+        x, y = map_config.tile_center(col, row)
+        return self.camera.world_to_screen(x, y)
+
+    def set_preview(self, preview):
+        """Меняет показанную зону, перерисовывая только разницу.
+
+        Перерисовываются лишь клетки, где картинка действительно меняется:
+        вышедшие из зоны, вошедшие в неё и сменившие силу. Соседние
+        прямоугольники объединяются, иначе кадр дробился бы на десятки
+        мелких обновлений.
+        """
+        if self.zone_preview == preview:
+            return
+        old = self._cells_of(self.zone_preview)
+        new = self._cells_of(preview)
+        changed = {cell for cell in set(old) | set(new)
+                   if old.get(cell) != new.get(cell)}
+        self.zone_preview = preview
+
+        zoom = self.camera.zoom
+        size = map_config.radius * 2 * zoom + 4
+        areas = []
+        for col, row in changed:
+            x, y = self.screen_center(col, row)
+            areas.append(pg.Rect(int(x - size / 2), int(y - size / 2),
+                                 int(size), int(size)))
+        for area in _merge_areas(areas):
+            self.invalidate(area)
+        if not changed:
+            self.invalidate_all()
+
+    def _cells_of(self, preview):
+        if preview is None:
+            return {}
+        cell, figure_id = preview
+        return dict(influence_view.zone_cells(self.tilemap, cell, figure_id))
+
+    def redraw(self, rect):
+        self.surface.fill((0, 0, 0, 0), rect)
+        if self.zone_preview is None:
+            return
+        cell, figure_id = self.zone_preview
+        cells = influence_view.zone_cells(self.tilemap, cell, figure_id)
+        if not cells:
+            return
+
+        fill = theme['zone_fill']
+        edge = theme['zone_edge']
+        edge_strong = theme['zone_edge_strong']
+        zoom = self.camera.zoom
+        width_of = map_config.step_x * zoom
+        height_of = map_config.step_y * zoom
+        line = max(1, int(round(2 * zoom)))
+
+        layer = pg.Surface(rect.size, pg.SRCALPHA)
+        drawn = False
+        for target, strength in cells:
+            x, y = self.screen_center(*target)
+            local = pg.Rect(int(x - width_of / 2) - rect.left,
+                            int(y - height_of / 2) - rect.top,
+                            int(width_of) + 2, int(height_of) + 2)
+            if not local.colliderect(layer.get_rect()):
+                continue
+            cx, cy = x - rect.left, y - rect.top
+            strong = strength >= 2
+            outline = hexagon_from_steps(cx, cy, width_of, height_of)
+            pg.draw.polygon(layer, (*fill, ZONE_ALPHA_STRONG if strong
+                                    else ZONE_ALPHA_WEAK), outline)
+            pg.draw.polygon(layer, edge, outline, line)
+            if strong:
+                # Вложенная рамка — второй признак силы. Сжимаем контур от
+                # центра клетки, чтобы рамка шла параллельно рёбрам.
+                inner = hexagon_from_steps(cx, cy, width_of * ZONE_INNER_SCALE,
+                                           height_of * ZONE_INNER_SCALE)
+                pg.draw.polygon(layer, edge_strong, inner, line)
+            drawn = True
+
+        if drawn:
+            self.surface.blit(layer, rect.topleft)
+
+
+def _merge_areas(areas):
+    """Объединяет пересекающиеся прямоугольники, чтобы не дробить кадр."""
+    merged = []
+    for area in areas:
+        index = 0
+        while index < len(merged):
+            if merged[index].colliderect(area):
+                area = merged.pop(index).union(area)
+                index = 0
+            else:
+                index += 1
+        merged.append(area)
+    return merged
 
 
 class MapView(Layer):
@@ -48,8 +173,6 @@ class MapView(Layer):
         self.tilemap = tilemap
         self.camera = camera
         self.hover = None
-        # Предпросмотр зоны: (клетка, тип фигуры). Тип None — воин.
-        self.zone_preview = None
         self.zones = {}
         # Аниматор подставляется игрой; без него карта рисует как обычно.
         self.animator = None
@@ -70,7 +193,6 @@ class MapView(Layer):
         self.tilemap = tilemap
         self.camera = camera
         self.hover = None
-        self.zone_preview = None
         self.invalidate_all()
 
     def screen_center(self, col, row):
@@ -134,60 +256,14 @@ class MapView(Layer):
             for col in range(first_col, last_col + 1):
                 self._draw_markers(tiles[col], rect)
 
-        # Четвёртый проход: зона влияния фигуры под курсором. Поверх швов и
-        # маркеров — заливка ложится на занятые клетки, не скрывая их.
-        self._draw_zone(rect)
-
-        # Пятый проход: подсветка под курсором. Именно последним — сетка
-        # швов и зона иначе перекрыли бы кольцо.
+        # Четвёртый проход: подсветка под курсором. Именно последним —
+        # сетка швов иначе перерезает кольцо пополам серой линией.
+        #
+        # Зоны влияния здесь нет: она живёт в отдельном слое ZoneOverlay.
+        # Иначе каждая смена клетки под курсором тянула бы за собой
+        # перерисовку сотен гексов — у гаубицы зона разбросана по шести
+        # кластерам, и общий прямоугольник покрывал бы почти весь экран.
         self._draw_hover(rect, options)
-
-    def _draw_zone(self, rect):
-        """Заливка клеток, на которые повлияет фигура под курсором.
-
-        Сила клетки показывается насыщенностью: клетка силой 2 ярче силой 1.
-        Так у офицера видно, что все его клетки полные, а у гаубицы — что
-        сильных из сорока двух только шесть.
-
-        Рисуется на отдельной поверхности и кладётся одним блитом: у гаубицы
-        сорок две клетки, и рисовать по два полигона на каждую прямо в слой
-        карты заметно дороже. Полупрозрачную заливку нельзя класть в слой
-        частями — на стыках клеток альфа накапливалась бы и швы светились.
-        """
-        if self.zone_preview is None:
-            return
-        cell, figure_id = self.zone_preview
-        cells = influence_view.zone_cells(self.tilemap, cell, figure_id)
-        if not cells:
-            return
-
-        fill = theme['zone_fill']
-        edge = theme['zone_edge']
-        zoom = self.camera.zoom
-        points_of = map_config.step_x * zoom
-        height_of = map_config.step_y * zoom
-        line = max(1, int(round(2 * zoom)))
-
-        layer = pg.Surface(rect.size, pg.SRCALPHA)
-        drawn = False
-        for target, strength in cells:
-            x, y = self.screen_center(*target)
-            local = pg.Rect(int(x - points_of / 2) - rect.left,
-                            int(y - height_of / 2) - rect.top,
-                            int(points_of) + 2, int(height_of) + 2)
-            if not local.colliderect(layer.get_rect()):
-                continue
-            outline = hexagon_from_steps(x - rect.left, y - rect.top,
-                                         points_of, height_of)
-            # Сила 1 — 62, сила 2 — 104 из 255. Разница заметна, но гекс под
-            # заливкой остаётся различимым.
-            alpha = 62 if strength <= 1 else 104
-            pg.draw.polygon(layer, (*fill, alpha), outline)
-            pg.draw.polygon(layer, edge, outline, line)
-            drawn = True
-
-        if drawn:
-            self.surface.blit(layer, rect.topleft)
 
     def _draw_hover(self, rect, options):
         """Синее кольцо вокруг клетки под курсором.
@@ -379,23 +455,20 @@ class MapView(Layer):
     def screen_from_world(self, point):
         return self.camera.world_to_screen(*point)
 
-    def set_hover(self, cell, figure=None):
-        """Меняет подсвеченную клетку и предпросмотр её зоны.
+    def set_hover(self, cell):
+        """Меняет подсвеченную клетку.
 
         Принимает клетку целиком — (col, row) или None, если курсор ушёл с
-        карты. figure — тип фигуры, чью зону показать: у занятой клетки это
-        стоящая на ней фигура, у пустой — выбранная в палитре.
+        карты. Перерисовываются только две клетки: кольцо не выходит за
+        пределы гекса с запасом.
 
-        Перерисовываются не только сами клетки, но и обе зоны целиком:
-        у гаубицы это сорок две клетки, и инвалидация одного квадрата
-        оставила бы синие «хвосты» на поле.
+        Зона влияния сюда не входит — ею занимается отдельный слой
+        ZoneOverlay. Если рисовать её здесь, каждый сдвиг курсора с гаубицей
+        тянул бы перерисовку сотен клеток.
         """
         if cell is not None and not self.tilemap.in_bounds(*cell):
             cell = None
-        if cell is None:
-            figure = None
-        preview = (cell, figure) if cell is not None else None
-        if self.hover == cell and self.zone_preview == preview:
+        if self.hover == cell:
             return
 
         for old in (self.hover, cell):
@@ -406,51 +479,7 @@ class MapView(Layer):
             self.invalidate(pg.Rect(int(x - size / 2), int(y - size / 2),
                                     int(size), int(size)))
 
-        # Зоны: перерисовываем только разницу между старой и новой. Когда
-        # курсор ползёт внутри одной и той же зоны гаубицы, клетки почти
-        # совпадают, и общий прямоугольник обеих зон был бы неоправданно
-        # велик.
-        old_cells = self._zone_cells_of(self.zone_preview)
-        new_cells = self._zone_cells_of(preview)
-        changed = old_cells.symmetric_difference(new_cells)
-        # Прямоугольников может быть много (у гаубицы сорок две клетки), но
-        # каждый невелик. Соседние объединяем: у гаубицы зона идёт шестью
-        # компактными кластерами, и объединение по клеткам даёт несколько
-        # небольших областей вместо одной на весь экран.
-        areas = []
-        for target in changed:
-            x, y = self.screen_center(*target)
-            size = map_config.radius * 2 * self.camera.zoom + 4
-            areas.append(pg.Rect(int(x - size / 2), int(y - size / 2),
-                                 int(size), int(size)))
-        for area in self._merge_areas(areas):
-            self.invalidate(area)
-
         self.hover = cell
-        self.zone_preview = preview
-
-    @staticmethod
-    def _merge_areas(areas):
-        """Объединяет пересекающиеся прямоугольники, чтобы не дробить кадр."""
-        merged = []
-        for area in areas:
-            index = 0
-            while index < len(merged):
-                if merged[index].colliderect(area):
-                    area = merged.pop(index).union(area)
-                    index = 0
-                else:
-                    index += 1
-            merged.append(area)
-        return merged
-
-    def _zone_cells_of(self, preview):
-        """Множество клеток зоны для предпросмотра; пустое, если его нет."""
-        if preview is None:
-            return set()
-        cell, figure_id = preview
-        return {target for target, _ in
-                influence_view.zone_cells(self.tilemap, cell, figure_id)}
 
     def repaint_tile(self, col, row):
         """Просит перерисовать одну клетку после смены владельца."""

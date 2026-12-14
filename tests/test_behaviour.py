@@ -71,14 +71,15 @@ def check_zone_preview(game):
         game._sync_session()
         occupied = [target]
 
-    view.set_hover(None, None)
+    overlay = game.zone_overlay
+    overlay.set_preview(None)
     game.renderer.invalidate_all()
     game.renderer.draw()
     x, y = view.screen_center(*self_cell)
     point = (int(x), int(y))
     plain = game.sc.get_at(point)[:3]
 
-    view.set_hover((4, 4), 'officer')
+    overlay.set_preview(((4, 4), 'officer'))
     game.renderer.invalidate_all()
     game.renderer.draw()
     tinted = game.sc.get_at(point)[:3]
@@ -93,7 +94,7 @@ def check_zone_preview(game):
     x, y = view.screen_center(*occuped_cell)
     occuped_point = (int(x), int(y))
     on_tile = game.sc.get_at(occuped_point)[:3]
-    view.set_hover(None, None)
+    overlay.set_preview(None)
     game.renderer.invalidate_all()
     game.renderer.draw()
     without = game.sc.get_at(occuped_point)[:3]
@@ -103,7 +104,7 @@ def check_zone_preview(game):
           % (occuped_cell, on_tile, without))
 
     # После ухода курсора подсветка снимается целиком.
-    view.set_hover(None, None)
+    overlay.set_preview(None)
     game.renderer.invalidate_all()
     game.renderer.draw()
     cleared = game.sc.get_at(point)[:3]

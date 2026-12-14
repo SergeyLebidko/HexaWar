@@ -22,7 +22,7 @@ from hexawar.view.animations import Animator
 from hexawar.view.background import Background
 from hexawar.view.camera import Camera
 from hexawar.view.hud import HUD_HEIGHT, Hud
-from hexawar.view.mapview import MapView
+from hexawar.view.mapview import MapView, ZoneOverlay
 from hexawar.view.palette import (Palette, PaletteToggle, ResetViewButton,
                                   palette_figures)
 from hexawar.view.renderer import Renderer
@@ -72,6 +72,9 @@ class Game:
         self.tilemap = TileMap()
         self.camera = Camera()
         self.mapview = MapView(sc, self.tilemap, self.camera)
+        # Зона влияния — отдельным слоем выше карты: так сдвиг курсора не
+        # заставляет перерисовывать гексы под ней.
+        self.zone_overlay = ZoneOverlay(sc, self.tilemap, self.camera)
         self.hud = Hud(sc)
         self.camera.set_viewport(*self.hud.viewport)
         # Аниматор не рисует сам: карта спрашивает у него параметры кадра,
@@ -87,7 +90,8 @@ class Game:
         self.reset_view_button = ResetViewButton(sc)
         self.background = Background(sc)
         self.renderer = Renderer(sc, self.background,
-                                 [self.mapview, self.hud, self.palette,
+                                 [self.mapview, self.zone_overlay, self.hud,
+                                  self.palette,
                                   self.palette_toggle, self.reset_view_button,
                                   self.start_screen, self.result_screen])
 
@@ -139,6 +143,7 @@ class Game:
         width, height = map_config.width, map_config.height
         self.camera.set_map(width, height, fit=True)
         self.mapview.set_map(self.tilemap, self.camera)
+        self.zone_overlay.set_map(self.tilemap, self.camera)
         self.refresh_influence()
         self.hud.set_stats(self.tilemap.counts())
         if not initial:
@@ -418,23 +423,25 @@ class Game:
         # Сообщение снимается при новом наведении, иначе оно залипает.
         self.hud.set_hint('')
         cell = self._tile_under(event.pos)
-        self.mapview.set_hover(cell, self._figure_for_zone(cell))
+        self.mapview.set_hover(cell)
+        self.zone_overlay.set_preview(self._zone_preview_for(cell))
 
-    def _figure_for_zone(self, cell):
-        """Какую фигуру показать в предпросмотре зоны под курсором.
+    def _zone_preview_for(self, cell):
+        """Что показать в предпросмотре зоны под курсором.
 
-        На занятой клетке — ту, что там стоит: игроку полезно видеть, на что
-        влияет своя фигура и чем угрожает чужая. На пустой — ту, что выбрана
-        в палитре: это предпросмотр будущего хода.
+        На занятой клетке — фигуру, что там стоит: игроку полезно видеть, на
+        что влияет своя фигура и чем угрожает чужая. На пустой — ту, что
+        выбрана в палитре: это предпросмотр будущего хода.
+
+        Возвращает (клетка, тип фигуры) или None, если показывать нечего.
         """
         if cell is None:
             return None
         tile = self.tilemap.tile(*cell)
         if tile is None:
             return None
-        if tile.owner:
-            return tile.figure
-        return self._selected_figure()
+        figure = tile.figure if tile.owner else self._selected_figure()
+        return (cell, figure)
 
     def _refresh_zone_preview(self):
         """Пересчитывает зону под курсором, не дожидаясь движения мыши.
@@ -445,7 +452,8 @@ class Game:
         cell = self.mapview.hover
         if cell is None:
             return
-        self.mapview.set_hover(cell, self._figure_for_zone(cell))
+        self.mapview.set_hover(cell)
+        self.zone_overlay.set_preview(self._zone_preview_for(cell))
         self.renderer.invalidate_all()
 
     def _blocked(self):

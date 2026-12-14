@@ -22,7 +22,7 @@ from hexawar.settings import H, W  # noqa: E402
 from hexawar.view.background import Background  # noqa: E402
 from hexawar.view.camera import Camera  # noqa: E402
 from hexawar.view.hud import HUD_HEIGHT, Hud  # noqa: E402
-from hexawar.view.mapview import MapView  # noqa: E402
+from hexawar.view.mapview import MapView, ZoneOverlay  # noqa: E402
 from hexawar.view.palette import (Palette, PaletteToggle,  # noqa: E402
                                   ResetViewButton, palette_figures)
 from hexawar.view.start_screen import StartScreen  # noqa: E402
@@ -68,10 +68,13 @@ def build(size='M'):
     palette.set_left({fid: (None if fid == 'warrior' else limits[fid])
                       for fid in limits})
     palette.open()
+    # Слой зоны влияния — тот же, что в игре: без него превью не показало бы
+    # подсветку зоны под курсором.
+    overlay = ZoneOverlay(sc, tilemap, camera)
     renderer = Renderer(sc, Background(sc),
-                        [view, hud, palette, PaletteToggle(sc),
+                        [view, overlay, hud, palette, PaletteToggle(sc),
                          ResetViewButton(sc)])
-    return sc, view, hud, renderer
+    return sc, view, hud, renderer, overlay
 
 
 def save(sc, name):
@@ -84,7 +87,7 @@ def main():
     pg.init()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    sc, view, hud, renderer = build('M')
+    sc, view, hud, renderer, overlay = build('M')
     # Курсор над фигурой: на снимке видно и кольцо, и подсветку её зоны
     # влияния. Берём не первую попавшуюся, а фигуру с компактной зоной:
     # у пулемёта тридцать клеток врозь, и на превью это читается как шум.
@@ -92,7 +95,8 @@ def main():
     for cell in spots:
         tile = view.tilemap.tiles[cell[1]][cell[0]]
         if tile.figure == 'officer':
-            view.set_hover(cell, tile.figure)
+            view.set_hover(cell)
+            overlay.set_preview((cell, tile.figure))
             break
     else:
         view.set_hover((7, 6))
@@ -100,14 +104,14 @@ def main():
     renderer.draw()
     save(sc, 'preview-dark.png')
 
-    sc, view, hud, renderer = build('L')
+    sc, view, hud, renderer, overlay = build('L')
     renderer.invalidate_all()
     renderer.draw()
     save(sc, 'preview-large.png')
 
     # Экран новой партии: видно выбор размера, стороны и переключатель
     # лимита ходов.
-    sc, view, hud, renderer = build('M')
+    sc, view, hud, renderer, overlay = build('M')
     screen = StartScreen(sc)
     screen.open()
     renderer.layers.append(screen)

@@ -115,18 +115,9 @@ class MapView(Layer):
         last_col = min(tilemap.cols - 1, last_col)
         options = dict(scale=self.camera.zoom)
 
-        hover_tile = None
         for row, tiles in tilemap.iter_rows(first_row, last_row):
             for col in range(first_col, last_col + 1):
-                if self.hover == (col, row):
-                    # Подсвеченную клетку рисуем последней: соседние гексы
-                    # наезжают на неё и срезают рамку.
-                    hover_tile = tiles[col]
-                    continue
                 self._draw_tile(tiles[col], rect, options)
-
-        if hover_tile is not None:
-            self._draw_tile(hover_tile, rect, options, hover=True)
 
         # Второй проход: границы клеток. Отдельно от заливок, потому что
         # граница должна быть одинаковой толщины на всех рёбрах, а запечённая
@@ -139,6 +130,27 @@ class MapView(Layer):
         for row, tiles in tilemap.iter_rows(first_row, last_row):
             for col in range(first_col, last_col + 1):
                 self._draw_markers(tiles[col], rect)
+
+        # Четвёртый проход: подсветка под курсором. Именно последним — сетка
+        # швов рисуется целым проходом после клеток и иначе перерезает кольцо
+        # пополам серой линией.
+        self._draw_hover(rect, options)
+
+    def _draw_hover(self, rect, options):
+        """Синее кольцо вокруг клетки под курсором.
+
+        Отдельный проход поверх швов и маркеров: кольцо должно быть целым на
+        любом соседстве. Рисуется спрайтом из кэша, поэтому стоит столько же,
+        сколько обычная клетка.
+        """
+        if self.hover is None:
+            return
+        col, row = self.hover
+        if not self.tilemap.in_bounds(col, row):
+            return
+        x, y = self.screen_center(col, row)
+        sprite = cache.hex_sprite(0, hover=True, border=False, **options)
+        self._blit(sprite, x, y, rect)
 
     def _draw_tile(self, tile, rect, options, hover=False):
         state = None

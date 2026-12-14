@@ -36,7 +36,8 @@ from pygame import gfxdraw
 from config import map_config, volume
 from hexawar.core.hexshape import hexagon_from_steps
 from hexawar.core.influence import CONTROL_THRESHOLD
-from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, SEAM_WIDTH, SPRITE_PAD)
+from hexawar.settings import (BEVEL_STEP, BEVEL_WIDTH, HOVER_EDGE_WIDTH,
+                              HOVER_WIDTH, SEAM_WIDTH, SPRITE_PAD)
 from hexawar.theme import theme
 from hexawar.view.widgets import icon_image
 
@@ -188,12 +189,19 @@ def make_hex_sprite(radius, fill, border, scale=1.0, pad=SPRITE_PAD,
         pg.draw.polygon(layer, border, body, width)
 
     if glow:
-        # Подсветка — яркое кольцо по всей кромке. Подсвеченная клетка
-        # рисуется последней, поэтому её кольцо ложится поверх соседей.
-        glow_points = hexagon_from_steps(cx, cy, map_config.step_x * scale * 0.97,
-                                         map_config.step_y * scale * 0.97)
-        width = max(2, int(round(3 * scale)))
-        pg.draw.polygon(layer, glow, glow_points, width)
+        # Подсветка — замкнутое кольцо по всей кромке, в два слоя. Подсвеченная
+        # клетка рисуется последней, поэтому её кольцо ложится поверх соседей.
+        #
+        # Внешний слой — тёмная подложка: сам синий на пустой серой клетке
+        # почти не отличается от заливки, и без каймы кольцо пропадает. Оба
+        # слоя идут по точной кромке гекса, без сжатия внутрь: иначе между
+        # кольцом и швом соседней клетки остаётся серый просвет.
+        glow_points = hexagon_from_steps(cx, cy, map_config.step_x * scale,
+                                         map_config.step_y * scale)
+        edge_width = max(2, int(round(HOVER_EDGE_WIDTH * scale)))
+        ring_width = max(2, int(round(HOVER_WIDTH * scale)))
+        pg.draw.polygon(layer, theme['hover_edge'], glow_points, edge_width)
+        pg.draw.polygon(layer, glow, glow_points, ring_width)
 
     return layer.convert_alpha()
 

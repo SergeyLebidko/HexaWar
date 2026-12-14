@@ -205,12 +205,56 @@ class SeamAndSizeTest(unittest.TestCase):
         self.assertAlmostEqual(big, int(2 * (radius * 2.0 + 10)), delta=6)
 
     def test_hover_ring_uses_all_edges(self):
-        """Подсветка — замкнутое кольцо, а не три ребра из шести."""
+        """Подсветка — замкнутое кольцо по всем шести рёбрам.
+
+        Проверяется по геометрии, а не по набору цветов: кольцо теперь
+        рисуется в два слоя и полностью перекрывает шов клетки, поэтому
+        цвета шва в подсвеченном спрайте нет — и это правильно.
+        """
+        from hexawar.core.hexshape import hexagon_from_steps
+        from hexawar.settings import HOVER_WIDTH
+
         cache.clear()
-        normal = sprite_colors(0)
-        highlighted = sprite_colors(0, hover=True)
-        self.assertIn(theme['hover_glow'], highlighted)
-        self.assertTrue(normal.issubset(highlighted))
+        sprite = cache.hex_sprite(0, hover=True)
+        width, height = sprite.get_size()
+        cx, cy = width / 2, height / 2
+        corners = hexagon_from_steps(cx, cy, map_config.step_x,
+                                     map_config.step_y)
+
+        # Каждое ребро: середина между соседними вершинами. Там обязателен
+        # цвет кольца — значит ребро не выпало.
+        for index in range(6):
+            start = corners[index]
+            end = corners[(index + 1) % 6]
+            middle = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+            found = False
+            # Кольцо толстое, поэтому ищем цвет в окрестности середины ребра.
+            for dx in range(-HOVER_WIDTH, HOVER_WIDTH + 1):
+                for dy in range(-HOVER_WIDTH, HOVER_WIDTH + 1):
+                    x = int(middle[0]) + dx
+                    y = int(middle[1]) + dy
+                    if 0 <= x < width and 0 <= y < height:
+                        if sprite.get_at((x, y))[:3] == theme['hover_glow']:
+                            found = True
+                            break
+                if found:
+                    break
+            self.assertTrue(found, 'на ребре %d нет подсветки' % index)
+
+    def test_hover_ring_has_dark_backing(self):
+        """Под кольцом есть тёмная кайма.
+
+        Без неё ярко-синий на пустой серой клетке даёт контраст 1.7 и почти
+        сливается с заливкой: кольцо видел бы только тот, кто знает, куда
+        смотреть.
+        """
+        cache.clear()
+        colors = sprite_colors(0, hover=True)
+        self.assertIn(theme['hover_glow'], colors)
+        self.assertIn(theme['hover_edge'], colors)
+        self.assertLess(sum(theme['hover_edge']) / 3,
+                        sum(theme['hover_glow']) / 3,
+                        'кайма должна быть темнее кольца')
 
 
 class StarSizeTest(unittest.TestCase):

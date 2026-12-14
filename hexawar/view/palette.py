@@ -32,6 +32,11 @@ CELL_PAD = 9
 ICON_SIZE = 26
 NAME_FONT = 12
 
+# Радиус плашки под значком в палитре. Значок 26 px, половина — 13:
+# плашка ровно по его квадрату, поэтому ободок не обрезает контур, а
+# зазор до края ячейки остаётся.
+ICON_PLATE_RADIUS = 13
+
 # Предельная ширина панели: дальше ячейки начнут сжиматься.
 MAX_WIDTH = W - 2 * GAP
 
@@ -237,9 +242,21 @@ class Palette(Layer):
             if not selected:
                 pg.draw.rect(self.surface, theme['button_border'], cell_rect,
                              width=1, border_radius=8)
-            icon = icon_image(icon_name, ICON_SIZE, text_color)
-            self.surface.blit(icon, icon.get_rect(
-                center=(cell_rect.centerx, cell_rect.y + 19)))
+            # Значок фигуры — тот же янтарный силуэт на тёмной плашке, что и
+            # на поле: игрок связывает кнопку с фигурой на гексе. Плашка
+            # нужна и здесь: на светлых состояниях кнопки янтарь даёт
+            # контраст 1.5–2.8, то есть силуэт без подложки не читался бы.
+            icon_center = (cell_rect.centerx, cell_rect.y + 19)
+            if spent:
+                icon_color = theme['text_secondary']
+            else:
+                icon_color = theme['figure_accent']
+                pg.draw.circle(self.surface, theme['figure_plate'],
+                               icon_center, ICON_PLATE_RADIUS)
+                pg.draw.circle(self.surface, theme['figure_plate_edge'],
+                               icon_center, ICON_PLATE_RADIUS, 1)
+            icon = icon_image(icon_name, ICON_SIZE, icon_color)
+            self.surface.blit(icon, icon.get_rect(center=icon_center))
 
             text = name_font.render(label, True, text_color)
             self.surface.blit(text, text.get_rect(

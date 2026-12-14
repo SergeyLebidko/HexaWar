@@ -449,19 +449,18 @@ FIGURE_BEVELL_GAP = 3
 
 # Оформление кружка со значком фигуры.
 #
-# Кружок обязан читаться на любой клетке: на светлой и на тёмной. Один
-# постоянный цвет тут не работает — тёмный кружок сливается с чёрным гексом.
-# Поэтому цвета две пары, и выбор идёт по яркости клетки под значком: на
-# тёмной клетке кружок светлый с тёмным силуэтом, на светлой — наоборот.
-# Это то же правило, что у маркеров влияния: они тоже подбирают цвет под
-# заливку клетки.
-FIGURE_BADGE_DARK_FILL = (26, 34, 44)
-FIGURE_BADGE_DARK_EDGE = (150, 166, 182)
-FIGURE_BADGE_DARK_ICON = (226, 240, 246)
-
-FIGURE_BADGE_LIGHT_FILL = (232, 240, 248)
-FIGURE_BADGE_LIGHT_EDGE = (96, 112, 132)
-FIGURE_BADGE_LIGHT_ICON = (26, 34, 44)
+# Значок строится не на контрасте с клеткой, а на цвете: силуэт всегда
+# янтарный, плашка всегда тёмная и тёплая. Так фигура опознаётся по
+# единственному тёплому акценту на холодном поле, а не по тому, светлый
+# кружок или тёмный — раньше значок менял вид при переходе с чёрного гекса
+# на белый, и это читалось как две разные фигуры.
+#
+# Почему не «плашка в тон клетки»: янтарь имеет яркость 128, ровно между
+# чёрной клеткой (11) и белой (178). Без плашки его контраст на белом 1.35
+# — силуэт пропадает. Тёмная плашка даёт постоянные 8.3 на любой клетке.
+FIGURE_BADGE_FILL = theme['figure_plate']
+FIGURE_BADGE_EDGE = theme['figure_plate_edge']
+FIGURE_BADGE_ICON = theme['figure_accent']
 
 
 def _star_size(radius):
@@ -781,18 +780,16 @@ def _lowest_icon_center(radius, half):
     return lowest
 
 
-def badge_colors(tile_fill):
-    """Цвета кружка и силуэта для клетки с заданной заливкой.
+def badge_colors(tile_fill=None):
+    """Цвета кружка и силуэта значка фигуры.
 
-    На тёмной клетке кружок светлый, на светлой — тёмный. Иначе значок
-    сливается с полем: тёмный кружок на чёрном гексе читается как пятно без
-    границы.
+    Цвета постоянные: силуэт янтарный, плашка тёмная и тёплая. ``tile_fill``
+    больше не влияет на выбор — раньше значок менял вид с чёрного гекса на
+    белый, и одна и та же фигура читалась как две разные. Аргумент оставлен,
+    чтобы вызывающий код и тесты не пришлось переписывать: цвет клетки под
+    значком теперь не важен.
     """
-    if _luminance(tile_fill) < 128:
-        return (FIGURE_BADGE_LIGHT_FILL, FIGURE_BADGE_LIGHT_EDGE,
-                FIGURE_BADGE_LIGHT_ICON)
-    return (FIGURE_BADGE_DARK_FILL, FIGURE_BADGE_DARK_EDGE,
-            FIGURE_BADGE_DARK_ICON)
+    return FIGURE_BADGE_FILL, FIGURE_BADGE_EDGE, FIGURE_BADGE_ICON
 
 
 def draw_figure_icon(layer, cx, cy, radius, figure_id, scale=1.0,
@@ -803,20 +800,17 @@ def draw_figure_icon(layer, cx, cy, radius, figure_id, scale=1.0,
     место под ними свободно. Привязка к низу, а не к маркерам, нужна, чтобы
     значок не прыгал при смене «звезда ↔ точки».
 
-    tile_fill — заливка клетки под значком. По её яркости выбирается пара
-    цветов: на тёмной клетке кружок светлый, на светлой тёмный. Без заливки
-    берётся тёмный вариант — он годится для пустой клетки.
+    Вид значка не зависит от клетки: янтарный силуэт на тёмной тёплой
+    плашке. Плашка отделяет силуэт от светлого гекса, а на чёрном гексе
+    сливается с ним и оставляет чистый контур.
+
+    tile_fill принимается для совместимости и на отрисовку не влияет.
     """
     if not figure_id:
         return
     size = figure_icon_size(scale)
     half = size / 2
-    if tile_fill is None:
-        fill, edge, icon_color = (FIGURE_BADGE_DARK_FILL,
-                                  FIGURE_BADGE_DARK_EDGE,
-                                  FIGURE_BADGE_DARK_ICON)
-    else:
-        fill, edge, icon_color = badge_colors(tile_fill)
+    fill, edge, icon_color = badge_colors(tile_fill)
 
     center = figure_icon_center(cx, cy, radius, scale)
     pg.draw.circle(layer, fill, center, int(half))
@@ -824,6 +818,7 @@ def draw_figure_icon(layer, cx, cy, radius, figure_id, scale=1.0,
 
     icon = icon_image(figure_id, figure_silhouette_size(scale), icon_color)
     layer.blit(icon, icon.get_rect(center=center))
+
 
 
 def make_marker_sprite(radius, net, tile_fill, scale=1.0, pad=SPRITE_PAD,

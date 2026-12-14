@@ -664,11 +664,12 @@ class ButtonTest(unittest.TestCase):
 
 
 class BadgeContrastTest(unittest.TestCase):
-    """Значок фигуры читается и на светлой, и на тёмной клетке.
+    """Значок фигуры одинаков на любой клетке и читается на ней.
 
-    Один постоянный цвет кружка тут не годится: тёмный кружок сливается с
-    чёрным гексом, и от значка остаётся пятно без границы. Поэтому цвета
-    подбираются по яркости клетки — как у маркеров влияния.
+    Схема: янтарный силуэт на тёмной тёплой плашке, цвета постоянные. Раньше
+    цвета выбирались инверсией по яркости клетки, и одна и та же фигура на
+    чёрном гексе выглядела белой, а на белом — чёрной: глаз читал это как
+    разные значки.
     """
 
     @classmethod
@@ -676,40 +677,75 @@ class BadgeContrastTest(unittest.TestCase):
         pg.init()
         pg.display.set_mode((10, 10))
 
-    def test_dark_tile_gets_light_badge(self):
+    @staticmethod
+    def _contrast(first, second):
+        """Отношение контраста по WCAG."""
+
+        def channel(value):
+            value /= 255
+            if value <= 0.03928:
+                return value / 12.92
+            return ((value + 0.055) / 1.055) ** 2.4
+
+        def luminance(color):
+            red, green, blue = color[:3]
+            return (0.2126 * channel(red) + 0.7152 * channel(green)
+                    + 0.0722 * channel(blue))
+
+        high, low = sorted((luminance(first), luminance(second)), reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    def test_badge_is_same_on_every_tile(self):
+        """Цвета значка не зависят от клетки под ним."""
         from hexawar.theme import theme
         from hexawar.view.sprites import badge_colors
 
-        fill, edge, icon = badge_colors(theme.tile_fill(1))
-        self.assertGreater(sum(fill) / 3, 128,
-                           'на чёрной клетке кружок тёмный')
-        self.assertLess(sum(icon) / 3, 128,
-                        'силуэт на светлом кружке должен быть тёмным')
-
-    def test_light_tile_gets_dark_badge(self):
-        from hexawar.theme import theme
-        from hexawar.view.sprites import badge_colors
-
-        fill, edge, icon = badge_colors(theme.tile_fill(2))
-        self.assertLess(sum(fill) / 3, 128,
-                        'на белой клетке кружок светлый')
-        self.assertGreater(sum(icon) / 3, 128,
-                           'силуэт на тёмном кружке должен быть светлым')
-
-    def test_badge_differs_from_tile(self):
-        """Кружок заметно отличается по яркости от клетки под ним."""
-        from hexawar.theme import theme
-        from hexawar.view.sprites import badge_colors
-
+        reference = badge_colors(theme.tile_fill(1))
         for owner in (0, 1, 2):
             with self.subTest(owner=owner):
+                self.assertEqual(badge_colors(theme.tile_fill(owner)),
+                                 reference)
+
+    def test_icon_contrasts_with_plate(self):
+        """Силуэт читается на плашке на всех размерах карты."""
+        from hexawar.view.sprites import badge_colors
+
+        fill, edge, icon = badge_colors()
+        self.assertGreaterEqual(self._contrast(icon, fill), 4.5,
+                                'силуэт сливается с плашкой')
+
+    def test_plate_visible_on_light_tile(self):
+        """На светлых гексах плашка отделяет силуэт от заливки.
+
+        На чёрном гексе плашка, наоборот, сливается с клеткой — это
+        задумано, там остаётся чистый янтарный контур.
+        """
+        from hexawar.theme import theme
+        from hexawar.view.sprites import badge_colors
+
+        fill, edge, icon = badge_colors()
+        for owner in (0, 2):
+            with self.subTest(owner=owner):
                 tile = theme.tile_fill(owner)
-                fill, edge, icon = badge_colors(tile)
-                difference = abs(sum(fill) / 3 - sum(tile) / 3)
-                self.assertGreater(
-                    difference, 40,
-                    'кружок сливается с клеткой владельца %d: разница %.0f'
-                    % (owner, difference))
+                self.assertGreaterEqual(self._contrast(fill, tile), 4.0,
+                                        'плашка теряется на клетке владельца '
+                                        '%d' % owner)
+
+    def test_accent_is_colourful(self):
+        """Силуэт цветной, а не нейтральный.
+
+        Яркость янтаря лежит между чёрной и белой клеткой, поэтому сам по
+        себе он контрастирует слабо. Читаемость держится на насыщенности:
+        серый той же яркости на поле выглядел бы грязным пятном.
+        """
+        from hexawar.view.sprites import badge_colors
+
+        _, _, icon = badge_colors()
+        red, green, blue = icon
+        self.assertGreater(max(icon) - min(icon), 80,
+                           'цвет силуэта почти нейтральный')
+        self.assertGreater(red, green, 'янтарь должен быть тёплым')
+        self.assertGreater(green, blue, 'янтарь должен быть тёплым')
     """Сборка списка фигур из каталога figures."""
 
     @classmethod
